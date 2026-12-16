@@ -1,0 +1,563 @@
+class_name Player
+extends CharacterBody3D
+## The player's giant bio-mech.
+## Handles: third-person camera, movement, dodge, block, light/heavy melee,
+## rifle with limited ammo, the power cable / internal battery, the sync meter
+## and berserk mode. All tuning values are exported so they can be changed in
+## the Inspector without touching code.
+
+signal health_changed(current: float, maximum: float)
+signal sync_changed(current: float, maximum: float, berserk_ready: bool)
+signal ammo_changed(in_mag: int, reserve: int, reloading: bool)
+signal power_changed(plugged: bool, battery: float, battery_max: float)
+signal berserk_changed(active: bool)
+signal status_message(text: String)
+signal died(reason: String)
+
+enum State { FREE, ATTACK, DODGE, DEAD }
+
+## Timings (seconds) and forward lunge speed for each melee attack.
+const ATTACKS := {
+	"light": {"windup": 0.12, "active": 0.14, "recovery": 0.22, "lunge": 8.0},
+	"heavy": {"windup": 0.45, "active": 0.18, "recovery": 0.5, "lunge": 16.0},
+}
+
+@export_group("Health")
+@export var max_health := 100.0
+
+@export_group("Movement")
+@export var move_speed := 14.0
+@export var turn_speed := 10.0
+@export var gravity := 40.0
+@export var dodge_speed := 42.0
+@export var dodge_time := 0.25
+@export var dodge_cooldown := 0.6
+
+@export_group("Block")
+## Damage multiplier when a hit lands on your raised guard (0.2 = 80% blocked).
+@export var block_damage_mult := 0.2
+@export var block_move_mult := 0.4
+
+@export_group("Melee")
+@export var light_damage := 10.0
+@export var heavy_damage := 30.0
+
+@export_group("Rifle")
+@export var rifle_damage := 12.0
+@export var mag_size := 8
+@export var reserve_ammo := 32
+@export var reload_time := 1.5
+@export var fire_interval := 0.25
+@export var rifle_range := 400.0
+
+@export_group("Power")
+## Seconds of internal battery when the cable is unplugged.
+@export var battery_max := 60.0
+## Battery seconds recovered per second while plugged in.
+@export var battery_recharge_rate := 10.0
+## Moving further than this from the pylon pulls the cable out.
+@export var cable_length := 45.0
+## How close you must be to a pylon to plug in.
+@export var pylon_reach := 10.0
+
+@export_group("Sync & Berserk")
+@export var sync_max := 100.0
+@export var sync_per_damage_dealt := 0.5
+@export var sync_per_damage_taken := 0.8
+@export var berserk_duration := 12.0
+@export var berserk_damage_mult := 2.0
+@export var berserk_speed_mult := 1.35
+
+@export_group("Camera")
+@export var mouse_sensitivity := 0.003
+@export var camera_height := 8.0
+
+@export_group("Model")
+## Maps the game's animation names to the clip names inside your imported
+## model. Change the right-hand values to match your FBX clips.
+@export var animation_names := {
+	"idle": "idle", "run": "run", "dodge": "dodge", "block": "block",
+	"attack_light": "attack_light", "attack_heavy": "attack_heavy",
+	"fire": "fire", "hit": "hit", "death": "death",
+}
+
+var health := 0.0
+var sync_value := 0.0
+var battery := 0.0
+var ammo_in_mag := 0
+var ammo_reserve := 0
+var state := State.FREE
+var is_blocking := false
+var berserk_time := 0.0
+var plugged_pylon: PowerPylon = null
+
+var _dodge_timer := 0.0
+var _dodge_cooldown_timer := 0.0
+var _dodge_dir := Vector3.ZERO
+var _attack_name := ""
+var _attack_timer := 0.0
+var _attack_hits: Array[Node] = []
+var _fire_timer := 0.0
+var _reload_timer := 0.0
+var _knockback := Vector3.ZERO
+var _yaw := 0.0
+var _pitch := -0.25
+var _anim: AnimationPlayer
+var _cable_mesh := ImmediateMesh.new()
+var _cable_material := StandardMaterial3D.new()
+var _tracer_material := StandardMaterial3D.new()
+
+@onready var model: Node3D = $Model
+@onready var melee_hitbox: Area3D = $MeleeHitbox
+@onready var slash_fx: MeshInstance3D = $MeleeHitbox/SlashFX
+@onready var camera_pivot: Node3D = $CameraPivot
+@onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
+@onready var camera: Camera3D = $CameraPivot/SpringArm3D/Camera3D
+@onready var muzzle: Marker3D = $Muzzle
+@onready var cable_attach: Marker3D = $CableAttach
+@onready var cable_line: MeshInstance3D = $CableLine
+@onready var berserk_light: OmniLight3D = $BerserkLight
+
+
+func _ready() -> void:
+	add_to_group("player")
+	health = max_health
+	battery = battery_max
+	ammo_in_mag = mag_size
+	ammo_reserve = reserve_ammo
+	_yaw = rotation.y
+	spring_arm.add_excluded_object(get_rid())
+	slash_fx.visible = false
+	berserk_light.visible = false
+
+	_cable_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cable_material.albedo_color = Color(0.05, 0.05, 0.05)
+	cable_line.mesh = _cable_mesh
+	cable_line.material_override = _cable_material
+
+	_tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_tracer_material.albedo_color = Color(1.0, 0.85, 0.4)
+
+	_anim = AnimHelper.find_animation_player(model)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# Start the fight plugged into the nearest pylon (pylons are ready by then).
+	_plug_into_nearest.call_deferred(true)
+
+
+## Called by the main scene after it has connected to our signals.
+func emit_all_stats() -> void:
+	health_changed.emit(health, max_health)
+	sync_changed.emit(sync_value, sync_max, false)
+	ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
+	power_changed.emit(plugged_pylon != null, battery, battery_max)
+	berserk_changed.emit(false)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var motion := event as InputEventMouseMotion
+		_yaw -= motion.relative.x * mouse_sensitivity
+		_pitch = clampf(_pitch - motion.relative.y * mouse_sensitivity, -1.2, 0.6)
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event.is_action_pressed("release_mouse"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _physics_process(delta: float) -> void:
+	_update_camera()
+	if state == State.DEAD:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		velocity.y -= gravity * delta
+		move_and_slide()
+		return
+	_update_timers(delta)
+	_update_power(delta)
+	_update_berserk(delta)
+	_handle_actions()
+	_update_movement(delta)
+	_update_animation()
+
+
+func _process(_delta: float) -> void:
+	_update_cable_visual()
+
+
+# ---------------------------------------------------------------- camera ---
+
+func _update_camera() -> void:
+	camera_pivot.global_position = global_position + Vector3(0.0, camera_height, 0.0)
+	camera_pivot.global_rotation = Vector3(_pitch, _yaw, 0.0)
+
+
+# ------------------------------------------------------------- movement ---
+
+func _update_movement(delta: float) -> void:
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var dir := (Basis(Vector3.UP, _yaw) * Vector3(input.x, 0.0, input.y)).normalized()
+	var horizontal := Vector3.ZERO
+
+	match state:
+		State.DODGE:
+			horizontal = _dodge_dir * dodge_speed
+		State.ATTACK:
+			var a: Dictionary = ATTACKS[_attack_name]
+			var windup: float = a["windup"]
+			var active: float = a["active"]
+			if _attack_timer >= windup * 0.5 and _attack_timer < windup + active:
+				horizontal = -global_transform.basis.z * float(a["lunge"])
+		_:
+			var speed := move_speed * _speed_mult()
+			if is_blocking:
+				speed *= block_move_mult
+			horizontal = dir * speed
+			var target_yaw := rotation.y
+			if is_blocking or _fire_timer > 0.0:
+				target_yaw = _yaw
+			elif dir.length() > 0.1:
+				target_yaw = atan2(-dir.x, -dir.z)
+			rotation.y = lerp_angle(rotation.y, target_yaw, clampf(turn_speed * delta, 0.0, 1.0))
+
+	_knockback = _knockback.move_toward(Vector3.ZERO, 60.0 * delta)
+	velocity.x = horizontal.x + _knockback.x
+	velocity.z = horizontal.z + _knockback.z
+	if is_on_floor() and velocity.y < 0.0:
+		velocity.y = -1.0
+	velocity.y -= gravity * delta
+	move_and_slide()
+
+
+func apply_knockback(impulse: Vector3) -> void:
+	_knockback = Vector3(impulse.x, 0.0, impulse.z)
+	velocity.y = maxf(velocity.y, impulse.y)
+
+
+# --------------------------------------------------------------- actions ---
+
+func _handle_actions() -> void:
+	is_blocking = state == State.FREE and Input.is_action_pressed("block")
+
+	var can_cancel := state == State.FREE or (state == State.ATTACK and _in_recovery())
+	if Input.is_action_just_pressed("dodge") and can_cancel and _dodge_cooldown_timer <= 0.0:
+		_start_dodge()
+	elif state == State.FREE:
+		if Input.is_action_just_pressed("light_attack"):
+			_start_attack("light")
+		elif Input.is_action_just_pressed("heavy_attack"):
+			_start_attack("heavy")
+		elif Input.is_action_pressed("fire") and not is_blocking:
+			_try_fire()
+
+	if Input.is_action_just_pressed("reload"):
+		_start_reload()
+	if Input.is_action_just_pressed("interact"):
+		_toggle_cable()
+	if Input.is_action_just_pressed("berserk"):
+		_try_berserk()
+
+
+func _update_timers(delta: float) -> void:
+	_dodge_cooldown_timer = maxf(0.0, _dodge_cooldown_timer - delta)
+	_fire_timer = maxf(0.0, _fire_timer - delta)
+
+	if _reload_timer > 0.0:
+		_reload_timer -= delta
+		if _reload_timer <= 0.0:
+			_finish_reload()
+
+	if state == State.DODGE:
+		_dodge_timer -= delta
+		if _dodge_timer <= 0.0:
+			state = State.FREE
+
+	if state == State.ATTACK:
+		_attack_timer += delta * _speed_mult()
+		var a: Dictionary = ATTACKS[_attack_name]
+		var windup: float = a["windup"]
+		var active: float = a["active"]
+		var recovery: float = a["recovery"]
+		var is_active := _attack_timer >= windup and _attack_timer < windup + active
+		slash_fx.visible = is_active
+		if is_active:
+			_check_melee_hits()
+		if _attack_timer >= windup + active + recovery:
+			state = State.FREE
+			slash_fx.visible = false
+
+
+func _in_recovery() -> bool:
+	var a: Dictionary = ATTACKS[_attack_name]
+	return _attack_timer >= float(a["windup"]) + float(a["active"])
+
+
+func _start_dodge() -> void:
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var dir := (Basis(Vector3.UP, _yaw) * Vector3(input.x, 0.0, input.y)).normalized()
+	if dir.length() < 0.1:
+		dir = global_transform.basis.z  # no input: hop backwards
+	_dodge_dir = dir
+	_dodge_timer = dodge_time
+	_dodge_cooldown_timer = dodge_cooldown + dodge_time
+	state = State.DODGE
+	slash_fx.visible = false
+	AnimHelper.play(_anim, animation_names, "dodge", 0.05)
+
+
+func _start_attack(attack_name: String) -> void:
+	state = State.ATTACK
+	_attack_name = attack_name
+	_attack_timer = 0.0
+	_attack_hits.clear()
+	rotation.y = _yaw  # swing where the camera is looking
+	AnimHelper.play(_anim, animation_names, "attack_" + attack_name, 0.05)
+
+
+## Damages every receiver inside the melee hitbox once per swing. If both the
+## body and the core are inside, the zone with the higher multiplier wins.
+func _check_melee_hits() -> void:
+	var base := light_damage if _attack_name == "light" else heavy_damage
+	var best := {}
+	for area in melee_hitbox.get_overlapping_areas():
+		var hb := area as Hurtbox
+		if hb == null or hb.receiver in _attack_hits:
+			continue
+		if not best.has(hb.receiver) or hb.damage_multiplier > (best[hb.receiver] as Hurtbox).damage_multiplier:
+			best[hb.receiver] = hb
+	for receiver: Node in best:
+		_attack_hits.append(receiver)
+		var dealt := (best[receiver] as Hurtbox).apply_hit(base * _damage_mult(), self)
+		_gain_sync(dealt * sync_per_damage_dealt)
+
+
+func _try_fire() -> void:
+	if _reload_timer > 0.0 or _fire_timer > 0.0:
+		return
+	if ammo_in_mag <= 0:
+		if ammo_reserve > 0:
+			_start_reload()
+		else:
+			status_message.emit("Out of ammo")
+			_fire_timer = 0.5
+		return
+	ammo_in_mag -= 1
+	_fire_timer = fire_interval
+	rotation.y = _yaw
+	AnimHelper.play(_anim, animation_names, "fire", 0.05)
+
+	# Shoot along the camera's centre line so the crosshair is accurate.
+	var from := camera.global_position
+	var to := from - camera.global_transform.basis.z * rifle_range
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 8, [get_rid()])
+	query.collide_with_areas = true
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var end_point := to
+	if not hit.is_empty():
+		end_point = hit["position"]
+		var hb := hit["collider"] as Hurtbox
+		if hb:
+			var dealt := hb.apply_hit(rifle_damage * _damage_mult(), self)
+			_gain_sync(dealt * sync_per_damage_dealt)
+	_spawn_tracer(muzzle.global_position, end_point)
+	ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
+
+
+func _spawn_tracer(from: Vector3, to: Vector3) -> void:
+	var length := from.distance_to(to)
+	if length < 0.5:
+		return
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.15, 0.15, length)
+	var tracer := MeshInstance3D.new()
+	tracer.mesh = mesh
+	tracer.material_override = _tracer_material
+	get_tree().current_scene.add_child(tracer)
+	var mid := (from + to) * 0.5
+	var up := Vector3.UP if absf((to - from).normalized().dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
+	tracer.look_at_from_position(mid, to, up)
+	get_tree().create_timer(0.05).timeout.connect(tracer.queue_free)
+
+
+func _start_reload() -> void:
+	if _reload_timer > 0.0 or ammo_in_mag >= mag_size or ammo_reserve <= 0:
+		return
+	_reload_timer = reload_time
+	ammo_changed.emit(ammo_in_mag, ammo_reserve, true)
+
+
+func _finish_reload() -> void:
+	var taken := mini(mag_size - ammo_in_mag, ammo_reserve)
+	ammo_in_mag += taken
+	ammo_reserve -= taken
+	ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
+
+
+# ----------------------------------------------------------------- power ---
+
+func _update_power(delta: float) -> void:
+	if plugged_pylon:
+		var dist := global_position.distance_to(plugged_pylon.socket_position())
+		if dist > cable_length:
+			unplug("Cable pulled out - running on internal battery!")
+		else:
+			battery = minf(battery_max, battery + battery_recharge_rate * delta)
+	elif berserk_time <= 0.0:  # berserk ignores the battery
+		battery -= delta
+		if battery <= 0.0:
+			battery = 0.0
+			_die("Internal battery depleted")
+	power_changed.emit(plugged_pylon != null, battery, battery_max)
+
+
+func _toggle_cable() -> void:
+	if plugged_pylon:
+		unplug("Cable ejected - running on internal battery!")
+	elif not _plug_into_nearest(false):
+		status_message.emit("No power pylon in reach")
+
+
+func _plug_into_nearest(ignore_reach: bool) -> bool:
+	var best: PowerPylon = null
+	var best_dist := INF
+	for node in get_tree().get_nodes_in_group("power_pylon"):
+		var pylon := node as PowerPylon
+		if pylon == null:
+			continue
+		var d := Vector2(global_position.x - pylon.global_position.x, global_position.z - pylon.global_position.z).length()
+		if d < best_dist:
+			best_dist = d
+			best = pylon
+	if best == null or (not ignore_reach and best_dist > pylon_reach):
+		return false
+	plugged_pylon = best
+	best.set_in_use(true)
+	if not ignore_reach:
+		status_message.emit("External power connected")
+	power_changed.emit(true, battery, battery_max)
+	return true
+
+
+## Disconnects the cable. Called by the boss when an attack severs it.
+func unplug(message: String) -> void:
+	if plugged_pylon == null:
+		return
+	plugged_pylon.set_in_use(false)
+	plugged_pylon = null
+	status_message.emit(message)
+	power_changed.emit(false, battery, battery_max)
+
+
+func _update_cable_visual() -> void:
+	_cable_mesh.clear_surfaces()
+	if plugged_pylon == null:
+		return
+	var a := plugged_pylon.socket_position()
+	var b := cable_attach.global_position
+	# Draw a sagging cable as a few line segments.
+	_cable_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	var segments := 12
+	for i in segments + 1:
+		var t := float(i) / segments
+		var p := a.lerp(b, t)
+		p.y -= sin(t * PI) * minf(6.0, a.distance_to(b) * 0.15)
+		p.y = maxf(p.y, 0.1)
+		_cable_mesh.surface_add_vertex(p)
+	_cable_mesh.surface_end()
+
+
+# -------------------------------------------------------- sync / berserk ---
+
+func _gain_sync(amount: float) -> void:
+	if berserk_time > 0.0 or amount <= 0.0 or state == State.DEAD:
+		return
+	var was_full := sync_value >= sync_max
+	sync_value = minf(sync_max, sync_value + amount)
+	var full := sync_value >= sync_max
+	sync_changed.emit(sync_value, sync_max, full)
+	if full and not was_full:
+		status_message.emit("SYNC MAXIMUM - press V to go berserk")
+
+
+func _try_berserk() -> void:
+	if berserk_time > 0.0:
+		return
+	if sync_value < sync_max:
+		status_message.emit("Sync not high enough")
+		return
+	berserk_time = berserk_duration
+	berserk_light.visible = true
+	berserk_changed.emit(true)
+	status_message.emit("BERSERK")
+
+
+func _update_berserk(delta: float) -> void:
+	if berserk_time <= 0.0:
+		return
+	berserk_time -= delta
+	sync_value = sync_max * maxf(0.0, berserk_time) / berserk_duration
+	sync_changed.emit(sync_value, sync_max, false)
+	if berserk_time <= 0.0:
+		berserk_time = 0.0
+		sync_value = 0.0
+		berserk_light.visible = false
+		berserk_changed.emit(false)
+		status_message.emit("Berserk ended")
+
+
+func _damage_mult() -> float:
+	return berserk_damage_mult if berserk_time > 0.0 else 1.0
+
+
+func _speed_mult() -> float:
+	return berserk_speed_mult if berserk_time > 0.0 else 1.0
+
+
+# ---------------------------------------------------------------- damage ---
+
+func is_invulnerable() -> bool:
+	return state == State.DODGE or state == State.DEAD
+
+
+## Returns the damage actually taken (0 if dodged).
+func take_damage(amount: float, source_position: Vector3) -> float:
+	if is_invulnerable():
+		return 0.0
+	var dmg := amount
+	if is_blocking:
+		var to_source := source_position - global_position
+		to_source.y = 0.0
+		var forward := -global_transform.basis.z
+		if to_source.length() < 0.01 or forward.dot(to_source.normalized()) > 0.2:
+			dmg *= block_damage_mult
+	health = maxf(0.0, health - dmg)
+	health_changed.emit(health, max_health)
+	_gain_sync(dmg * sync_per_damage_taken)
+	if health <= 0.0:
+		_die("Mech destroyed")
+	else:
+		AnimHelper.play(_anim, animation_names, "hit", 0.05)
+	return dmg
+
+
+func _die(reason: String) -> void:
+	if state == State.DEAD:
+		return
+	state = State.DEAD
+	slash_fx.visible = false
+	berserk_light.visible = false
+	AnimHelper.play(_anim, animation_names, "death", 0.1)
+	if _anim == null:
+		# Placeholder "death": tip the model over.
+		create_tween().tween_property(model, "rotation:x", -PI / 2.0, 0.8)
+	died.emit(reason)
+
+
+func _update_animation() -> void:
+	if state != State.FREE:
+		return
+	if is_blocking:
+		AnimHelper.play(_anim, animation_names, "block")
+	elif Vector2(velocity.x, velocity.z).length() > 1.0:
+		AnimHelper.play(_anim, animation_names, "run")
+	else:
+		AnimHelper.play(_anim, animation_names, "idle")

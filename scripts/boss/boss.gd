@@ -1,0 +1,404 @@
+class_name Boss
+extends CharacterBody3D
+## The boss. It is protected by a barrier that soaks all damage until it is
+## broken. While the barrier is down the boss takes real damage, and hits on
+## its glowing core deal extra damage. The barrier comes back after a while.
+##
+## Attack patterns (picked by distance):
+##  - Slam:   ground ring telegraph, area damage around the boss, severs the
+##            player's power cable on hit.
+##  - Beam:   red aim line tracks you, then locks and fires. Buildings block it.
+##  - Volley: a burst of slow homing orbs.
+## Below 50% health it becomes enraged and attacks faster.
+
+signal health_changed(current: float, maximum: float)
+signal barrier_changed(current: float, maximum: float)
+signal status_message(text: String)
+signal died
+
+enum State { CHASE, TELEGRAPH, ATTACK, RECOVER, STUNNED, DEAD }
+
+const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
+
+@export_group("Health")
+@export var max_health := 1200.0
+@export var barrier_max := 200.0
+## Seconds the barrier stays down after it breaks.
+@export var barrier_down_time := 8.0
+## Seconds the boss is stunned when its barrier breaks.
+@export var stun_time_on_break := 2.5
+
+@export_group("Movement")
+@export var move_speed := 6.0
+@export var turn_speed := 2.5
+@export var gravity := 40.0
+@export var preferred_distance := 10.0
+
+@export_group("Attacks")
+@export var attack_cooldown_min := 1.2
+@export var attack_cooldown_max := 2.4
+## The boss prefers the slam when the player is closer than this.
+@export var slam_trigger_range := 20.0
+@export var slam_radius := 16.0
+@export var slam_damage := 30.0
+@export var slam_telegraph := 1.1
+@export var beam_damage := 25.0
+@export var beam_telegraph := 1.4
+@export var beam_width := 2.5
+@export var beam_length := 250.0
+@export var volley_count := 5
+@export var volley_interval := 0.25
+@export var projectile_damage := 10.0
+@export var projectile_speed := 30.0
+
+@export_group("Enrage")
+@export_range(0.0, 1.0) var enrage_threshold := 0.5
+@export var enrage_speed_mult := 1.35
+
+@export_group("Model")
+## Maps the game's animation names to clip names inside your imported model.
+@export var animation_names := {
+	"idle": "idle", "walk": "walk", "slam": "slam", "beam": "beam",
+	"volley": "volley", "stunned": "stunned", "death": "death",
+}
+
+var health := 0.0
+var barrier := 0.0
+var state := State.CHASE
+var player: Player
+
+var _timer := 0.0
+var _cooldown := 2.5
+var _attack := ""
+var _barrier_down_timer := 0.0
+var _beam_dir := Vector3.FORWARD
+var _volley_left := 0
+var _volley_timer := 0.0
+var _enraged := false
+var _anim: AnimationPlayer
+var _barrier_material: StandardMaterial3D
+var _barrier_base_alpha := 0.25
+var _telegraph_material := StandardMaterial3D.new()
+var _beam_material := StandardMaterial3D.new()
+var _ring_mesh := CylinderMesh.new()
+var _line_mesh := BoxMesh.new()
+var _telegraph: MeshInstance3D
+
+@onready var model: Node3D = $Model
+@onready var barrier_mesh: MeshInstance3D = $Barrier
+@onready var core_hurtbox: Hurtbox = $CoreHurtbox
+@onready var beam_origin: Marker3D = $BeamOrigin
+@onready var projectile_spawn: Marker3D = $ProjectileSpawn
+
+
+func _ready() -> void:
+	health = max_health
+	barrier = barrier_max
+	player = get_tree().get_first_node_in_group("player") as Player
+	_anim = AnimHelper.find_animation_player(model)
+
+	_barrier_material = (barrier_mesh.get_active_material(0) as StandardMaterial3D).duplicate()
+	barrier_mesh.material_override = _barrier_material
+	_barrier_base_alpha = _barrier_material.albedo_color.a
+
+	_telegraph_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_telegraph_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_telegraph_material.albedo_color = Color(1.0, 0.1, 0.1, 0.35)
+	_telegraph_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_beam_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_beam_material.albedo_color = Color(1.0, 0.85, 0.9)
+
+	_ring_mesh.top_radius = slam_radius
+	_ring_mesh.bottom_radius = slam_radius
+	_ring_mesh.height = 0.2
+	_ring_mesh.material = _telegraph_material
+	_line_mesh.material = _telegraph_material
+
+	_telegraph = MeshInstance3D.new()
+	_telegraph.top_level = true
+	_telegraph.visible = false
+	add_child(_telegraph)
+
+
+func emit_all_stats() -> void:
+	health_changed.emit(health, max_health)
+	barrier_changed.emit(barrier, barrier_max)
+
+
+func _physics_process(delta: float) -> void:
+	if not is_on_floor():
+		velocity.y -= gravity * delta
+	velocity.x = 0.0
+	velocity.z = 0.0
+	if state == State.DEAD or player == null:
+		move_and_slide()
+		return
+
+	var rate := enrage_speed_mult if _enraged else 1.0
+	_update_barrier(delta)
+	var to_player := player.global_position - global_position
+	to_player.y = 0.0
+	var dist := to_player.length()
+
+	match state:
+		State.CHASE:
+			_face(to_player, delta)
+			if dist > preferred_distance:
+				var step := to_player.normalized() * move_speed * rate
+				velocity.x = step.x
+				velocity.z = step.z
+				AnimHelper.play(_anim, animation_names, "walk")
+			else:
+				AnimHelper.play(_anim, animation_names, "idle")
+			if player.state != Player.State.DEAD:
+				_cooldown -= delta * rate
+				if _cooldown <= 0.0:
+					_choose_attack(dist)
+		State.TELEGRAPH:
+			_timer -= delta * rate
+			_update_telegraph(to_player, delta)
+			if _timer <= 0.0:
+				_execute_attack()
+		State.ATTACK:
+			_face(to_player, delta)
+			_volley_timer -= delta * rate
+			if _volley_timer <= 0.0 and _volley_left > 0:
+				_fire_projectile()
+				_volley_left -= 1
+				_volley_timer = volley_interval
+			if _volley_left <= 0:
+				_enter_recover(0.8)
+		State.RECOVER, State.STUNNED:
+			_timer -= delta
+			if _timer <= 0.0:
+				state = State.CHASE
+				_cooldown = randf_range(attack_cooldown_min, attack_cooldown_max)
+
+	move_and_slide()
+
+
+func _face(direction: Vector3, delta: float) -> void:
+	if direction.length() < 0.1:
+		return
+	var target := atan2(-direction.x, -direction.z)
+	rotation.y = lerp_angle(rotation.y, target, clampf(turn_speed * delta, 0.0, 1.0))
+
+
+# --------------------------------------------------------------- attacks ---
+
+func _choose_attack(dist: float) -> void:
+	if dist < slam_trigger_range and randf() < 0.7:
+		_attack = "slam"
+	else:
+		_attack = "beam" if randf() < 0.5 else "volley"
+
+	state = State.TELEGRAPH
+	match _attack:
+		"slam":
+			_timer = slam_telegraph
+			_telegraph.mesh = _ring_mesh
+			_telegraph.global_transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0.0, 0.15, 0.0))
+			_telegraph.visible = true
+		"beam":
+			_timer = beam_telegraph
+			_beam_dir = _aim_at_player()
+			_line_mesh.size = Vector3(0.4, 0.4, beam_length)
+			_telegraph.mesh = _line_mesh
+			_telegraph.visible = true
+		"volley":
+			_timer = 0.6
+			_telegraph.visible = false
+	AnimHelper.play(_anim, animation_names, _attack)
+
+
+func _update_telegraph(to_player: Vector3, delta: float) -> void:
+	match _attack:
+		"slam":
+			var pulse := 0.25 + 0.2 * absf(sin(_timer * 12.0))
+			_telegraph_material.albedo_color.a = pulse
+		"beam":
+			# Track the player for most of the wind-up, then lock the aim.
+			if _timer > beam_telegraph * 0.3:
+				_face(to_player, delta)
+				_beam_dir = _aim_at_player()
+			var from := beam_origin.global_position
+			_place_line(_telegraph, from, from + _beam_dir * beam_length)
+			_telegraph_material.albedo_color.a = 0.5
+
+
+func _execute_attack() -> void:
+	_telegraph.visible = false
+	match _attack:
+		"slam":
+			_do_slam()
+			_enter_recover(1.0)
+		"beam":
+			_do_beam()
+			_enter_recover(1.2)
+		"volley":
+			state = State.ATTACK
+			_volley_left = volley_count
+			_volley_timer = 0.0
+
+
+func _enter_recover(seconds: float) -> void:
+	state = State.RECOVER
+	_timer = seconds
+
+
+func _aim_at_player() -> Vector3:
+	var target := player.global_position + Vector3(0.0, 4.5, 0.0)
+	return (target - beam_origin.global_position).normalized()
+
+
+func _do_slam() -> void:
+	_spawn_shockwave()
+	var offset := player.global_position - global_position
+	var flat := Vector3(offset.x, 0.0, offset.z)
+	if flat.length() <= slam_radius and offset.y < 6.0:
+		var dealt := player.take_damage(slam_damage, global_position)
+		if dealt > 0.0:
+			player.unplug("Cable severed by the shockwave!")
+			player.apply_knockback(flat.normalized() * 30.0 + Vector3.UP * 8.0)
+
+
+func _do_beam() -> void:
+	var from := beam_origin.global_position
+	var to := from + _beam_dir * beam_length
+	# Buildings (world layer) block the beam, so they work as cover.
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		to = hit["position"]
+	var target := player.global_position + Vector3(0.0, 4.5, 0.0)
+	var closest := Geometry3D.get_closest_point_to_segment(target, from, to)
+	if closest.distance_to(target) <= beam_width + 1.6:
+		player.take_damage(beam_damage, from)
+	_spawn_beam_fx(from, to)
+
+
+func _fire_projectile() -> void:
+	var orb: Area3D = ProjectileScript.new()
+	orb.set("damage", projectile_damage)
+	orb.set("speed", projectile_speed)
+	orb.set("target", player)
+	get_tree().current_scene.add_child(orb)
+	var spread := Vector3(randf_range(-0.3, 0.3), randf_range(0.0, 0.3), randf_range(-0.3, 0.3))
+	orb.global_position = projectile_spawn.global_position
+	orb.set("direction", (_aim_at_player() + spread).normalized())
+
+
+# -------------------------------------------------------------------- fx ---
+
+func _place_line(node: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+	var dir := to - from
+	if dir.length() < 0.01:
+		return
+	var up := Vector3.UP if absf(dir.normalized().dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
+	node.look_at_from_position((from + to) * 0.5, to, up)
+	var mesh := node.mesh as BoxMesh
+	if mesh:
+		node.scale = Vector3(1.0, 1.0, dir.length() / mesh.size.z)
+
+
+func _spawn_beam_fx(from: Vector3, to: Vector3) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(beam_width, beam_width, 1.0)
+	mesh.material = _beam_material
+	var beam := MeshInstance3D.new()
+	beam.mesh = mesh
+	get_tree().current_scene.add_child(beam)
+	_place_line(beam, from, to)
+	var tween := beam.create_tween()
+	tween.tween_property(beam, "scale:x", 0.05, 0.35)
+	tween.parallel().tween_property(beam, "scale:y", 0.05, 0.35)
+	tween.tween_callback(beam.queue_free)
+
+
+func _spawn_shockwave() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.6, 0.2, 0.7)
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 0.8
+	mesh.outer_radius = 1.0
+	mesh.material = mat
+	var ring := MeshInstance3D.new()
+	ring.mesh = mesh
+	get_tree().current_scene.add_child(ring)
+	ring.global_position = global_position + Vector3(0.0, 0.5, 0.0)
+	var tween := ring.create_tween()
+	tween.tween_property(ring, "scale", Vector3(slam_radius, 3.0, slam_radius), 0.3)
+	tween.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.4)
+	tween.tween_callback(ring.queue_free)
+
+
+func _flash_barrier() -> void:
+	_barrier_material.albedo_color.a = 0.7
+	var tween := create_tween()
+	tween.tween_property(_barrier_material, "albedo_color:a", _barrier_base_alpha, 0.25)
+
+
+# ---------------------------------------------------------------- damage ---
+
+## Called by Hurtbox. Returns the damage actually dealt.
+func receive_hit(amount: float, multiplier: float, _source: Node) -> float:
+	if state == State.DEAD:
+		return 0.0
+	if barrier > 0.0:
+		var absorbed := minf(amount, barrier)
+		barrier -= amount
+		_flash_barrier()
+		if barrier <= 0.0:
+			_break_barrier()
+		barrier_changed.emit(maxf(barrier, 0.0), barrier_max)
+		return absorbed
+
+	var dmg := amount * multiplier
+	health = maxf(0.0, health - dmg)
+	health_changed.emit(health, max_health)
+	if not _enraged and health <= max_health * enrage_threshold:
+		_enraged = true
+		status_message.emit("The target is enraged!")
+	if health <= 0.0:
+		_die()
+	return dmg
+
+
+func _break_barrier() -> void:
+	barrier = 0.0
+	_barrier_down_timer = barrier_down_time
+	barrier_mesh.visible = false
+	_telegraph.visible = false
+	_volley_left = 0
+	state = State.STUNNED
+	_timer = stun_time_on_break
+	AnimHelper.play(_anim, animation_names, "stunned")
+	status_message.emit("BARRIER BROKEN - strike the core!")
+
+
+func _update_barrier(delta: float) -> void:
+	if barrier > 0.0:
+		return
+	_barrier_down_timer -= delta
+	if _barrier_down_timer <= 0.0:
+		barrier = barrier_max
+		barrier_mesh.visible = true
+		barrier_changed.emit(barrier, barrier_max)
+		status_message.emit("Barrier restored")
+
+
+func is_barrier_up() -> bool:
+	return barrier > 0.0
+
+
+func _die() -> void:
+	state = State.DEAD
+	_telegraph.visible = false
+	barrier_mesh.visible = false
+	AnimHelper.play(_anim, animation_names, "death")
+	if _anim == null:
+		var tween := create_tween()
+		tween.tween_property(model, "position:y", -25.0, 4.0).set_ease(Tween.EASE_IN)
+	died.emit()

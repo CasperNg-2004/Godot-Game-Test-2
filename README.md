@@ -1,0 +1,137 @@
+# Mech Boss Prototype (Godot 4.6)
+
+A first playable prototype of a 3D action boss fight for PC. You pilot a giant
+bio-mech in a city at dusk and fight one boss. The mood is inspired by classic
+mecha anime, but all names, designs and assets here are original placeholders.
+
+## How to run
+
+1. Install **Godot 4.6** (standard build, not .NET): https://godotengine.org/download
+2. Open Godot, click **Import**, pick this folder's `project.godot`.
+3. Press **F5** (Run Project).
+
+The mouse is captured while playing. Press **Esc** to free it, click to capture it again.
+
+## Controls
+
+| Action | Key |
+| --- | --- |
+| Move | W A S D |
+| Look / aim | Mouse |
+| Light attack | Left mouse |
+| Heavy attack | Right mouse |
+| Block (hold) | Shift |
+| Dodge (brief invulnerability) | Space |
+| Fire rifle (hold) | F |
+| Reload | R |
+| Plug in / eject power cable | E (near a pylon) |
+| Berserk (when sync is full) | V |
+| Restart after win / loss | Enter |
+
+All of these can be rebound in **Project > Project Settings > Input Map**.
+
+## How the fight works
+
+- **Barrier**: the boss starts behind an orange barrier that absorbs all damage.
+  Break it (200 points) and the boss is stunned for 2.5 s. The barrier comes back
+  after 8 s.
+- **Core**: while the barrier is down, hits on the red core deal **3x** damage.
+- **Boss attacks** (it attacks faster below 50% health):
+  - *Slam*: a red ring appears on the ground, then a shockwave. If it hits you,
+    it also **cuts your power cable**. Dodge out of the ring or through it.
+  - *Beam*: a red aim line follows you, then locks and fires. Buildings block
+    it, so use them as cover, or dodge sideways after it locks.
+  - *Volley*: slow homing orbs. Block them or dodge through them.
+- **Power cable**: you start plugged into a pylon (the lamp turns green). While
+  plugged in, the battery recharges. If you eject the cable, walk more than 45 m
+  from the pylon, or the slam cuts it, a **60 s internal battery countdown**
+  starts. At zero you lose. Walk to any pylon and press **E** to plug back in.
+- **Sync meter**: fills when you deal or take damage. When it is full, press
+  **V** for 12 s of berserk mode: double damage, faster movement and attacks,
+  and the battery stops draining.
+- **Rifle**: 8 rounds per magazine, 32 in reserve, no resupply yet.
+
+Every number above is an exported variable. Select the Player or Boss node and
+change it in the Inspector, no code needed.
+
+## Project layout
+
+```
+project.godot
+scenes/
+  main.tscn               the level: sky, sun, pylons, arena, player, boss, HUD
+  player/player.tscn      player mech
+  boss/boss.tscn          boss
+  arena/power_pylon.tscn  power socket
+scripts/
+  main.gd                 connects everything, win/lose/restart
+  player/player.gd        movement, camera, combat, power, sync, berserk
+  boss/boss.gd            AI, attacks, barrier, core
+  boss/boss_projectile.gd homing orb
+  arena/arena.gd          generates ground, walls and buildings at runtime
+  arena/power_pylon.gd
+  ui/hud.gd               HUD (built in code)
+  common/hurtbox.gd       damage zones (body, core)
+  common/anim_helper.gd   plays animations on imported models if present
+assets/models/            put your FBX files here
+tools/
+  setup_input_map.gd      regenerates the input map in project.godot
+  smoke_test.gd           headless test of the core rules
+```
+
+## Swapping in your FBX models
+
+The player and boss scenes keep the visuals separate from the gameplay nodes:
+
+```
+Player (CharacterBody3D)       <- gameplay script, do not delete
+  CollisionShape3D             <- resize to fit your model
+  Model                        <- put your model in here
+    Placeholder                <- delete this when your model is in
+  MeleeHitbox, Muzzle, CableAttach, CameraPivot, ...  <- gameplay helpers
+```
+
+Steps (same for the boss):
+
+1. Copy the `.fbx` (and its textures) into `assets/models/`. Godot imports it automatically.
+2. Open `scenes/player/player.tscn`.
+3. Drag the imported `.fbx` from the FileSystem dock onto the **Model** node.
+4. Delete **Model/Placeholder**.
+5. Scale and rotate the new model so that it stands on the origin, is about
+   10 m tall (boss about 20 m), and **faces -Z**: its face should point the
+   opposite way to the blue Z arrow of the gizmo. Adjust only the model node,
+   not the Player root.
+6. Resize **CollisionShape3D** to fit, and move **MeleeHitbox**, **Muzzle** and
+   **CableAttach** to sensible spots (fist reach, rifle tip, back).
+7. If the model has animations, select the Player node and edit
+   **Animation Names** in the Inspector so each game name (idle, run, dodge,
+   block, attack_light, attack_heavy, fire, hit, death) maps to the clip name
+   in your file. For the boss: idle, walk, slam, beam, volley, stunned, death.
+   Missing clips are simply skipped.
+
+For the boss, also move **CoreHurtbox** onto the model's weak spot and resize
+**Barrier** to surround the model.
+
+## Testing
+
+```
+godot --headless --path . --script res://tools/smoke_test.gd
+```
+
+It loads the level and checks the barrier, core multiplier, melee, rifle ammo,
+block, dodge, battery drain, berserk and boss attacks, then prints PASS/FAIL.
+
+## Known limits and risks
+
+- **FBX import**: Godot 4.3+ imports FBX natively (ufbx). Some files come in at
+  the wrong scale (often 100x) or rotated. Fix it on the Model node or in the
+  Import dock (Root Scale). Embedded textures sometimes fail to link; if a model
+  looks white, reassign the textures in the material.
+- **Animations from other tools** (Mixamo etc.) may use different bone names per
+  file. Animations only play on the skeleton they were imported with.
+- **Placeholder visuals and no audio**. Hit reactions are minimal (no hit-stop,
+  no camera shake yet).
+- The city layout is generated from a seed at runtime, so buildings do not show
+  in the editor. Change `seed_value` on the Arena node for a new layout.
+- The hit animation is overridden by idle/run on the next frame. This will be
+  fixed when real animations exist and an AnimationTree is added.

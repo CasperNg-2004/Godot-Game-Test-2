@@ -1,0 +1,116 @@
+extends SceneTree
+## Headless smoke test: loads the main scene, drives the systems directly and
+## prints PASS/FAIL lines. Run with:
+##   godot --headless --path . --script res://tools/smoke_test.gd
+
+var _failures := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(cond: bool, label: String) -> void:
+	print(("PASS  " if cond else "FAIL  ") + label)
+	if not cond:
+		_failures += 1
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await physics_frame
+
+
+func _run() -> void:
+	change_scene_to_file("res://scenes/main.tscn")
+	await _frames(5)
+	var main := current_scene
+	var player: Player = main.get_node("Player")
+	var boss: Boss = main.get_node("Boss")
+	var sun: DirectionalLight3D = main.get_node("Sun")
+	print("sun shines along ", -sun.global_transform.basis.z)
+
+	_check(player.plugged_pylon != null, "player starts plugged into a pylon")
+	_check(get_nodes_in_group("power_pylon").size() == 4, "4 pylons in group")
+	_check(main.get_node("Arena").get_child_count() > 10, "arena generated buildings")
+
+	# Barrier soaks damage, core does nothing extra while it is up.
+	var core: Hurtbox = boss.get_node("CoreHurtbox")
+	var body: Hurtbox = boss.get_node("BodyHurtbox")
+	core.apply_hit(50.0, player)
+	_check(is_equal_approx(boss.barrier, boss.barrier_max - 50.0) and boss.health == boss.max_health, "barrier absorbs hits")
+	body.apply_hit(500.0, player)
+	_check(not boss.is_barrier_up() and boss.state == Boss.State.STUNNED, "barrier breaks and boss is stunned")
+	var hp := boss.health
+	body.apply_hit(10.0, player)
+	_check(is_equal_approx(boss.health, hp - 10.0), "body takes normal damage when barrier down")
+	hp = boss.health
+	core.apply_hit(10.0, player)
+	_check(is_equal_approx(boss.health, hp - 30.0), "core takes x3 damage")
+
+	# Melee: put the player in front of the boss and swing.
+	player.global_position = boss.global_position + (-boss.global_transform.basis.z) * 6.0
+	player._yaw = atan2(boss.global_position.x - player.global_position.x, boss.global_position.z - player.global_position.z) + PI
+	await _frames(2)
+	hp = boss.health
+	player._start_attack("heavy")
+	await _frames(60)
+	_check(boss.health < hp, "heavy melee hits the boss (%.0f -> %.0f)" % [hp, boss.health])
+	_check(player.sync_value > 0.0, "dealing damage fills sync (%.1f)" % player.sync_value)
+
+	# Rifle uses ammo.
+	var mag := player.ammo_in_mag
+	player._try_fire()
+	_check(player.ammo_in_mag == mag - 1, "rifle uses ammo")
+
+	# Blocking reduces damage from the front.
+	player.state = Player.State.FREE
+	player.is_blocking = true
+	var before := player.health
+	var front := player.global_position - player.global_transform.basis.z * 5.0
+	var taken := player.take_damage(20.0, front)
+	_check(is_equal_approx(taken, 20.0 * player.block_damage_mult), "block reduces frontal damage")
+	player.is_blocking = false
+	player.health = before
+
+	# Dodge gives i-frames.
+	player._start_dodge()
+	_check(player.take_damage(50.0, front) == 0.0, "dodge avoids damage")
+	await _frames(30)
+
+	# Power: unplug, battery drains.
+	player.unplug("test")
+	var batt := player.battery
+	await _frames(60)
+	_check(player.battery < batt, "battery drains when unplugged (%.2f -> %.2f)" % [batt, player.battery])
+
+	# Berserk.
+	player._gain_sync(1000.0)
+	player._try_berserk()
+	_check(player.berserk_time > 0.0 and player._damage_mult() == player.berserk_damage_mult, "berserk activates at full sync")
+	batt = player.battery
+	await _frames(30)
+	_check(is_equal_approx(player.battery, batt), "battery frozen during berserk")
+
+	# Boss attacks: let it fight for a while.
+	player.berserk_time = 0.01
+	player.health = player.max_health
+	player.global_position = boss.global_position + Vector3(0, 0, 12)
+	boss.state = Boss.State.CHASE
+	boss._cooldown = 0.0
+	var seen := {}
+	for i in 1200:
+		await physics_frame
+		if boss.state == Boss.State.TELEGRAPH:
+			seen[boss._attack] = true
+		player.health = maxf(player.health, 50.0)
+	print("attacks seen: ", seen.keys())
+	_check(seen.size() >= 2, "boss uses several attack patterns")
+
+	# Win condition.
+	boss.barrier = 0.0
+	boss.receive_hit(99999.0, 1.0, player)
+	_check(boss.state == Boss.State.DEAD and main.get("_game_over"), "boss death ends the game")
+
+	print("SMOKE TEST: %s" % ("OK" if _failures == 0 else "%d FAILURES" % _failures))
+	quit(1 if _failures else 0)
