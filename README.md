@@ -50,6 +50,13 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
   **V** for 12 s of berserk mode: double damage, faster movement and attacks,
   and the battery stops draining.
 - **Rifle**: 8 rounds per magazine, 32 in reserve, no resupply yet.
+- **Destructible city**: every building can be knocked down by your melee and
+  rifle and by the boss's slam, beam and orbs. Buildings darken and shake as they
+  take damage, then collapse into rubble you can walk through. Taller buildings
+  take more hits (health = 60 + 2 per metre of height, so 84 to 180). The boss is
+  much stronger against buildings (slam 150, beam 200, orb 40), so hiding behind
+  one from the beam only works once or twice. Smashing buildings does **not**
+  fill the sync meter.
 
 Every number above is an exported variable. Select the Player or Boss node and
 change it in the Inspector, no code needed.
@@ -69,6 +76,7 @@ scripts/
   boss/boss.gd            AI, attacks, barrier, core
   boss/boss_projectile.gd homing orb
   arena/arena.gd          generates ground, walls and buildings at runtime
+  arena/building.gd       destructible building (health, cracking, rubble)
   arena/power_pylon.gd
   ui/hud.gd               HUD (built in code)
   common/hurtbox.gd       damage zones (body, core)
@@ -131,6 +139,9 @@ block, dodge, battery drain, berserk and boss attacks, then prints PASS/FAIL.
   file. Animations only play on the skeleton they were imported with.
 - **Placeholder visuals and no audio**. Hit reactions are minimal (no hit-stop,
   no camera shake yet).
+- **Performance**: each collapse spawns 6 physics chunks that freeze after 4 s.
+  If the game slows down on your PC, lower `RUBBLE_CHUNKS` in `building.gd`.
+- Pylons and the outer arena walls cannot be destroyed.
 - The city layout is generated from a seed at runtime, so buildings do not show
   in the editor. Change `seed_value` on the Arena node for a new layout.
 - The hit animation is overridden by idle/run on the next frame. This will be

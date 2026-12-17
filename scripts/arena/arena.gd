@@ -1,7 +1,7 @@
 extends Node3D
 ## Generates the placeholder city arena at runtime: ground, boundary walls and
-## a ring of blocky buildings. Buildings block the boss beam, so they act as
-## cover. Change `seed_value` for a different layout.
+## a ring of destructible buildings (see building.gd). Buildings block the boss
+## beam, so they act as cover until something knocks them down. Change `seed_value` for a different layout.
 
 @export var arena_size := 320.0
 @export var clear_radius := 55.0
@@ -113,30 +113,10 @@ func _build_buildings() -> void:
 		gx += grid_step
 
 
-func _add_building(rng: RandomNumberGenerator, pos: Vector3, mat: Material, glow: Material) -> void:
-	var size := Vector3(rng.randf_range(8.0, 14.0), rng.randf_range(min_height, max_height), rng.randf_range(8.0, 14.0))
-	var body := StaticBody3D.new()
-	body.collision_layer = 1
-	body.position = pos
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	shape.shape = box
-	shape.position.y = size.y * 0.5
-	body.add_child(shape)
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh.material = mat
-	var visual := MeshInstance3D.new()
-	visual.mesh = mesh
-	visual.position.y = size.y * 0.5
-	body.add_child(visual)
-	# Warning light on the roof.
-	var light_mesh := BoxMesh.new()
-	light_mesh.size = Vector3(1.0, 0.6, 1.0)
-	light_mesh.material = glow
-	var lamp := MeshInstance3D.new()
-	lamp.mesh = light_mesh
-	lamp.position.y = size.y + 0.3
-	body.add_child(lamp)
-	add_child(body)
+func _add_building(rng: RandomNumberGenerator, pos: Vector3, mat: StandardMaterial3D, glow: Material) -> void:
+	var building := Building.new()
+	building.size = Vector3(rng.randf_range(8.0, 14.0), rng.randf_range(min_height, max_height), rng.randf_range(8.0, 14.0))
+	building.base_material = mat
+	building.glow_material = glow
+	building.position = pos
+	add_child(building)

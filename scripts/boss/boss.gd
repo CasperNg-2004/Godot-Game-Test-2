@@ -7,7 +7,8 @@ extends CharacterBody3D
 ## Attack patterns (picked by distance):
 ##  - Slam:   ground ring telegraph, area damage around the boss, severs the
 ##            player's power cable on hit.
-##  - Beam:   red aim line tracks you, then locks and fires. Buildings block it.
+##  - Beam:   red aim line tracks you, then locks and fires. Buildings block it
+##            but take heavy damage, so cover does not last.
 ##  - Volley: a burst of slow homing orbs.
 ## Below 50% health it becomes enraged and attacks faster.
 
@@ -50,6 +51,11 @@ const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
 @export var volley_interval := 0.25
 @export var projectile_damage := 10.0
 @export var projectile_speed := 30.0
+## Damage the boss's attacks deal to buildings (they are far stronger
+## against scenery than against the player's armor).
+@export var slam_building_damage := 150.0
+@export var beam_building_damage := 200.0
+@export var projectile_building_damage := 40.0
 
 @export_group("Enrage")
 @export_range(0.0, 1.0) var enrage_threshold := 0.5
@@ -253,6 +259,11 @@ func _aim_at_player() -> Vector3:
 
 func _do_slam() -> void:
 	_spawn_shockwave()
+	for node in get_tree().get_nodes_in_group("building"):
+		var b := node as Building
+		var d := Vector2(b.global_position.x - global_position.x, b.global_position.z - global_position.z).length()
+		if d <= slam_radius + maxf(b.size.x, b.size.z) * 0.5:
+			b.receive_hit(slam_building_damage)
 	var offset := player.global_position - global_position
 	var flat := Vector3(offset.x, 0.0, offset.z)
 	if flat.length() <= slam_radius and offset.y < 6.0:
@@ -270,6 +281,9 @@ func _do_beam() -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
 		to = hit["position"]
+		# The beam blasts the building it hits (it still stops there this shot).
+		if hit["collider"].has_method("receive_hit"):
+			hit["collider"].receive_hit(beam_building_damage)
 	var target := player.global_position + Vector3(0.0, 4.5, 0.0)
 	var closest := Geometry3D.get_closest_point_to_segment(target, from, to)
 	if closest.distance_to(target) <= beam_width + 1.6:
@@ -282,6 +296,7 @@ func _fire_projectile() -> void:
 	orb.set("damage", projectile_damage)
 	orb.set("speed", projectile_speed)
 	orb.set("target", player)
+	orb.set("building_damage", projectile_building_damage)
 	get_tree().current_scene.add_child(orb)
 	var spread := Vector3(randf_range(-0.3, 0.3), randf_range(0.0, 0.3), randf_range(-0.3, 0.3))
 	orb.global_position = projectile_spawn.global_position

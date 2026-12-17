@@ -3,6 +3,7 @@ extends Area3D
 ## scene file. Blocking reduces its damage; dodging passes through it.
 
 var damage := 10.0
+var building_damage := 40.0
 var speed := 30.0
 var direction := Vector3.FORWARD
 var target: Node3D
@@ -52,4 +53,6 @@ func _on_body_entered(body: Node3D) -> void:
 		if player.is_invulnerable():
 			return  # dodged through it
 		player.take_damage(damage, global_position)
+	elif body.has_method("receive_hit"):
+		body.receive_hit(building_damage)
 	queue_free()

@@ -107,6 +107,41 @@ func _run() -> void:
 	print("attacks seen: ", seen.keys())
 	_check(seen.size() >= 2, "boss uses several attack patterns")
 
+	# Destructible buildings.
+	var buildings := get_nodes_in_group("building")
+	_check(buildings.size() > 10, "buildings are destructible (%d)" % buildings.size())
+	var b: Building = buildings[0]
+	b.receive_hit(10.0)
+	_check(b.health < b.max_health and not b.is_destroyed, "building takes damage")
+	b.receive_hit(9999.0)
+	await _frames(5)
+	_check(b.is_destroyed and not b.is_in_group("building"), "building collapses at 0 health")
+	var rubble := b.find_children("*", "RigidBody3D", false, false)
+	_check(rubble.size() == Building.RUBBLE_CHUNKS, "collapse spawns rubble")
+	# Player melee into a building.
+	var b2: Building = get_nodes_in_group("building")[0]
+	boss.set_physics_process(false)
+	player.state = Player.State.FREE
+	player.global_position = b2.global_position + Vector3(0, 0, b2.size.z * 0.5 + 4.0)
+	player._yaw = 0.0
+	await _frames(2)
+	var bh := b2.health
+	player._start_attack("heavy")
+	await _frames(60)
+	_check(b2.health < bh, "player melee damages building")
+	# Boss slam near a building.
+	var b3: Building = get_nodes_in_group("building")[1]
+	boss.global_position = b3.global_position + Vector3(b3.size.x * 0.5 + 5.0, 0, 0)
+	bh = b3.health
+	boss._do_slam()
+	_check(b3.health <= bh - boss.slam_building_damage + 0.01, "boss slam damages building")
+	await _frames(300)
+	var frozen := true
+	for r in rubble:
+		frozen = frozen and (r as RigidBody3D).freeze
+	_check(frozen, "rubble freezes after settling")
+	boss.set_physics_process(true)
+
 	# Win condition.
 	boss.barrier = 0.0
 	boss.receive_hit(99999.0, 1.0, player)

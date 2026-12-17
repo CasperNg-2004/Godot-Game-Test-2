@@ -354,10 +354,13 @@ func _try_fire() -> void:
 	var end_point := to
 	if not hit.is_empty():
 		end_point = hit["position"]
-		var hb := hit["collider"] as Hurtbox
-		if hb:
-			var dealt := hb.apply_hit(rifle_damage * _damage_mult(), self)
-			_gain_sync(dealt * sync_per_damage_dealt)
+		var collider: Object = hit["collider"]
+		var dealt := 0.0
+		if collider is Hurtbox:
+			dealt = (collider as Hurtbox).apply_hit(rifle_damage * _damage_mult(), self)
+		elif collider.has_method("receive_hit"):  # e.g. a building's body
+			dealt = collider.receive_hit(rifle_damage * _damage_mult(), 1.0, self)
+		_gain_sync(dealt * sync_per_damage_dealt)
 	_spawn_tracer(muzzle.global_position, end_point)
 	ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
 
