@@ -1,27 +1,20 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/boss/boss.gd" id="1_boss"]
+[ext_resource type="PackedScene" path="res://assets/models/sachiel_rigged/scene.gltf" id="9_sachiel"]
+[ext_resource type="AnimationLibrary" path="res://assets/animations/sachiel_animations.tres" id="10_sachanims"]
 [ext_resource type="Script" path="res://scripts/common/hurtbox.gd" id="2_hurtbox"]
 
 [sub_resource type="CapsuleShape3D" id="Shape_body"]
-radius = 4.0
-height = 18.0
+radius = 1.96
+height = 8.82
 
 [sub_resource type="CapsuleShape3D" id="Shape_hurt_body"]
-radius = 4.6
-height = 19.0
+radius = 2.254
+height = 9.31
 
 [sub_resource type="SphereShape3D" id="Shape_core"]
-radius = 1.8
-
-[sub_resource type="StandardMaterial3D" id="Mat_skin"]
-albedo_color = Color(0.08, 0.08, 0.1, 1)
-metallic = 0.3
-roughness = 0.3
-
-[sub_resource type="StandardMaterial3D" id="Mat_mask"]
-albedo_color = Color(0.92, 0.9, 0.85, 1)
-roughness = 0.6
+radius = 0.882
 
 [sub_resource type="StandardMaterial3D" id="Mat_core"]
 albedo_color = Color(0.9, 0.05, 0.1, 1)
@@ -37,36 +30,15 @@ shading_mode = 0
 albedo_color = Color(1, 0.55, 0.15, 0.22)
 cull_mode = 2
 
-[sub_resource type="CylinderMesh" id="Mesh_body"]
-material = SubResource("Mat_skin")
-top_radius = 3.2
-bottom_radius = 1.6
-height = 12.0
-
-[sub_resource type="CylinderMesh" id="Mesh_legs"]
-material = SubResource("Mat_skin")
-top_radius = 1.6
-bottom_radius = 3.5
-height = 4.0
-
-[sub_resource type="SphereMesh" id="Mesh_mask"]
-material = SubResource("Mat_mask")
-radius = 2.0
-height = 3.0
-
-[sub_resource type="BoxMesh" id="Mesh_arm"]
-material = SubResource("Mat_skin")
-size = Vector3(1, 12, 1)
-
 [sub_resource type="SphereMesh" id="Mesh_core"]
 material = SubResource("Mat_core")
-radius = 1.6
-height = 3.2
+radius = 0.784
+height = 1.568
 
 [sub_resource type="SphereMesh" id="Mesh_barrier"]
 material = SubResource("Mat_barrier")
-radius = 12.0
-height = 24.0
+radius = 5.88
+height = 11.76
 
 [node name="Boss" type="CharacterBody3D"]
 collision_layer = 4
@@ -74,39 +46,26 @@ collision_mask = 3
 script = ExtResource("1_boss")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 9, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.41, 0)
 shape = SubResource("Shape_body")
 
 [node name="Model" type="Node3D" parent="."]
 
-[node name="Placeholder" type="Node3D" parent="Model"]
+[node name="Sachiel" parent="Model" instance=ExtResource("9_sachiel")]
+transform = Transform3D(-4.36, 0, 0, 0, 4.36, 0, 0, 0, -4.36, 0, 0, 0)
 
-[node name="Legs" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-mesh = SubResource("Mesh_legs")
+[node name="AnimationPlayer" type="AnimationPlayer" parent="Model/Sachiel"]
+libraries = {
+&"": ExtResource("10_sachanims")
+}
+autoplay = &"idle"
 
-[node name="Body" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10, 0)
-mesh = SubResource("Mesh_body")
-
-[node name="Mask" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 0.6, 0, 17, -1.2)
-mesh = SubResource("Mesh_mask")
-
-[node name="ArmL" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(0.94, -0.34, 0, 0.34, 0.94, 0, 0, 0, 1, -5, 10, 0)
-mesh = SubResource("Mesh_arm")
-
-[node name="ArmR" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(0.94, 0.34, 0, -0.34, 0.94, 0, 0, 0, 1, 5, 10, 0)
-mesh = SubResource("Mesh_arm")
-
-[node name="Core" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, -2.6)
+[node name="Core" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.92, -1.274)
 mesh = SubResource("Mesh_core")
 
 [node name="Barrier" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.9, 0)
 cast_shadow = 0
 mesh = SubResource("Mesh_barrier")
 
@@ -117,11 +76,11 @@ monitoring = false
 script = ExtResource("2_hurtbox")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="BodyHurtbox"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 9.5, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.655, 0)
 shape = SubResource("Shape_hurt_body")
 
 [node name="CoreHurtbox" type="Area3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, -3.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.92, -1.666)
 collision_layer = 8
 collision_mask = 0
 monitoring = false
@@ -132,7 +91,7 @@ damage_multiplier = 3.0
 shape = SubResource("Shape_core")
 
 [node name="BeamOrigin" type="Marker3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 17, -3)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.33, -1.47)
 
 [node name="ProjectileSpawn" type="Marker3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 14, -4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6.86, -1.96)

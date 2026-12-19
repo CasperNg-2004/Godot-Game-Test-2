@@ -1,4 +1,4 @@
-class_name Boss
+﻿class_name Boss
 extends CharacterBody3D
 ## The boss. It is protected by a barrier that soaks all damage until it is
 ## broken. While the barrier is down the boss takes real damage, and hits on
@@ -33,11 +33,11 @@ const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
 @export var move_speed := 6.0
 @export var turn_speed := 2.5
 @export var gravity := 40.0
-@export var preferred_distance := 10.0
+@export var preferred_distance := 4.0
 
 @export_group("Attacks")
-@export var attack_cooldown_min := 1.2
-@export var attack_cooldown_max := 2.4
+@export var attack_cooldown_min := 3.5
+@export var attack_cooldown_max := 6.0
 ## The boss prefers the slam when the player is closer than this.
 @export var slam_trigger_range := 20.0
 @export var slam_radius := 16.0
@@ -64,8 +64,8 @@ const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
 @export_group("Model")
 ## Maps the game's animation names to clip names inside your imported model.
 @export var animation_names := {
-	"idle": "idle", "walk": "walk", "slam": "slam", "beam": "beam",
-	"volley": "volley", "stunned": "stunned", "death": "death",
+	"idle": "idle", "walk": "walk", "slam": "idle", "beam": "idle",
+	"volley": "idle", "stunned": "idle", "death": "",
 }
 
 var health := 0.0
@@ -74,7 +74,7 @@ var state := State.CHASE
 var player: Player
 
 var _timer := 0.0
-var _cooldown := 2.5
+var _cooldown := 4.0
 var _attack := ""
 var _barrier_down_timer := 0.0
 var _beam_dir := Vector3.FORWARD
@@ -101,7 +101,14 @@ func _ready() -> void:
 	health = max_health
 	barrier = barrier_max
 	player = get_tree().get_first_node_in_group("player") as Player
-	_anim = AnimHelper.find_animation_player(model)
+	# The Sachiel model file brings its own AnimationPlayer (one "mixamo_com"
+	# clip). Use the one that has our baked clips, not just the first found.
+	for ap: AnimationPlayer in model.find_children("*", "AnimationPlayer", true, false):
+		if AnimHelper.has(ap, animation_names, "walk"):
+			_anim = ap
+			break
+	if _anim == null:
+		_anim = AnimHelper.find_animation_player(model)
 
 	_barrier_material = (barrier_mesh.get_active_material(0) as StandardMaterial3D).duplicate()
 	barrier_mesh.material_override = _barrier_material
@@ -214,7 +221,8 @@ func _choose_attack(dist: float) -> void:
 		"volley":
 			_timer = 0.6
 			_telegraph.visible = false
-	AnimHelper.play(_anim, animation_names, _attack)
+	# Stand still (idle) for the whole attack: wind-up, attack and recovery.
+	AnimHelper.play(_anim, animation_names, "idle")
 
 
 func _update_telegraph(to_player: Vector3, delta: float) -> void:
@@ -413,7 +421,7 @@ func _die() -> void:
 	_telegraph.visible = false
 	barrier_mesh.visible = false
 	AnimHelper.play(_anim, animation_names, "death")
-	if _anim == null:
+	if not AnimHelper.has(_anim, animation_names, "death"):
 		var tween := create_tween()
 		tween.tween_property(model, "position:y", -25.0, 4.0).set_ease(Tween.EASE_IN)
 	died.emit()

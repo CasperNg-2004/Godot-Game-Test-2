@@ -1,6 +1,6 @@
 extends SceneTree
-## Retargets Mixamo animation FBX files onto the EVA-01 model's own rig and
-## saves them as one AnimationLibrary the player scene loads.
+## Retargets Mixamo animation FBX files onto the models' own rigs and saves one
+## AnimationLibrary per model: the EVA-01 player and the Sachiel boss.
 ## Run after adding or changing a clip:
 ##   godot --headless --path . --script res://tools/bake_eva_animations.gd
 ##
@@ -9,13 +9,11 @@ extends SceneTree
 ## first lined up with the Mixamo rest pose (the EVA rest pose has arms hanging
 ## down, Mixamo uses a T-pose), so a walk does not push the arms into the body.
 
-const TARGET_SCENE := "res://assets/models/eva01/scene.gltf"
-const OUTPUT := "res://assets/animations/eva01_animations.tres"
 const FPS := 30.0
 
 ## Output clip name -> [source FBX, loops?, optional start s, optional end s]
 ## Start/end cut a piece out of the source clip (e.g. hold a block pose).
-const CLIPS := {
+const EVA_CLIPS := {
 	"walk": ["res://assets/animations/Walking.fbx", true],
 	"sprint": ["res://assets/animations/Two Cycle Sprint.fbx", true],
 	"punch": ["res://assets/animations/Punching.fbx", false],
@@ -29,7 +27,7 @@ const CLIPS := {
 
 ## EVA bone -> [Mixamo bone, Mixamo child used for direction (or "" = no
 ## rest alignment), EVA child used for direction]
-const MAP := {
+const EVA_MAP := {
 	"Hip_01": ["mixamorig_Hips", "", ""],
 	"Waist_02": ["mixamorig_Spine", "", ""],
 	"Torso_03": ["mixamorig_Spine2", "", ""],
@@ -52,8 +50,65 @@ const MAP := {
 }
 
 
+## Boss clips. Its rig is a Mixamo rig (bones named mixamorig_X_NN), so the
+## bone map is built automatically.
+const SACHIEL_SCENE := "res://assets/models/sachiel_rigged/scene.gltf"
+const SACHIEL_CLIPS := {
+	"idle": ["res://assets/animations/sachiel/Orc Idle.fbx", true],
+	"walk": ["res://assets/animations/sachiel/sachiel_walking.fbx", true],
+}
+
+var TARGET_SCENE := ""
+var OUTPUT := ""
+var CLIPS := {}
+var MAP := {}
+var HIP := "Hip_01"
+
+
 func _initialize() -> void:
-	_run.call_deferred()
+	_run_all.call_deferred()
+
+
+func _run_all() -> void:
+	TARGET_SCENE = "res://assets/models/eva01/scene.gltf"
+	OUTPUT = "res://assets/animations/eva01_animations.tres"
+	CLIPS = EVA_CLIPS
+	MAP = EVA_MAP
+	HIP = "Hip_01"
+	await _run()
+	TARGET_SCENE = SACHIEL_SCENE
+	OUTPUT = "res://assets/animations/sachiel_animations.tres"
+	CLIPS = SACHIEL_CLIPS
+	HIP = ""
+	MAP = {}
+	await _run()
+	quit()
+
+
+## Mixamo rig -> map each target bone "mixamorig_Name_NN" to source
+## "mixamorig_Name", aligning each bone toward its first child.
+func _auto_map(tgt: Skeleton3D) -> void:
+	var re := RegEx.create_from_string("^(mixamorig_.+?)_\\d+$")
+	for i in tgt.get_bone_count():
+		var m := re.search(tgt.get_bone_name(i))
+		if m == null:
+			continue
+		var src_name := m.get_string(1)
+		# Skip finger and end bones: the source clips animate them, but the
+		# claws look better left at rest.
+		if src_name.ends_with("_End") or src_name.ends_with("End") or "Thumb" in src_name or "Index" in src_name or "Middle" in src_name or "Ring" in src_name or "Pinky" in src_name:
+			continue
+		var kids := tgt.get_bone_children(i)
+		var src_child := ""
+		var tgt_child := ""
+		if kids.size() > 0 and ("Arm" in src_name or "Leg" in src_name or "Foot" in src_name):
+			var km := re.search(tgt.get_bone_name(kids[0]))
+			if km:
+				src_child = km.get_string(1)
+				tgt_child = tgt.get_bone_name(kids[0])
+		MAP[tgt.get_bone_name(i)] = [src_name, src_child, tgt_child]
+		if src_name == "mixamorig_Hips":
+			HIP = tgt.get_bone_name(i)
 
 
 func _rot(skel: Skeleton3D, xf: Transform3D) -> Quaternion:
@@ -69,6 +124,8 @@ func _run() -> void:
 	root.add_child(tgt_root)
 	var tgt: Skeleton3D = tgt_root.find_children("*", "Skeleton3D", true, false)[0]
 	var tgt_path := String(tgt_root.get_path_to(tgt))
+	if MAP.is_empty():
+		_auto_map(tgt)
 
 	# Target bones in parent-before-child order, and their rest data.
 	var order: Array[int] = []
@@ -110,7 +167,7 @@ func _run() -> void:
 			align[tb] = a
 		var src_hip := src.find_bone("mixamorig_Hips")
 		var src_hip_rest := _pos(src, src.get_bone_global_pose(src_hip))
-		var tgt_hip := tgt.find_bone("Hip_01")
+		var tgt_hip := tgt.find_bone(HIP)
 		var hip_scale := _pos(tgt, tgt.get_bone_global_rest(tgt_hip)).y / maxf(src_hip_rest.y, 0.001)
 
 		var anim := Animation.new()
@@ -122,7 +179,7 @@ func _run() -> void:
 			anim.track_set_path(t, NodePath("%s:%s" % [tgt_path, tb]))
 			rot_tracks[tb] = t
 		var pos_track := anim.add_track(Animation.TYPE_POSITION_3D)
-		anim.track_set_path(pos_track, NodePath("%s:%s" % [tgt_path, "Hip_01"]))
+		anim.track_set_path(pos_track, NodePath("%s:%s" % [tgt_path, HIP]))
 
 		ap.play(src_anim_name)
 		var frames := int(ceil(length * FPS))
@@ -169,7 +226,7 @@ func _run() -> void:
 
 	var err := ResourceSaver.save(lib, OUTPUT)
 	print("saved ", OUTPUT, " err=", err)
-	quit()
+	tgt_root.queue_free()
 
 
 func _rest_clip(tgt: Skeleton3D, tgt_path: String) -> Animation:
@@ -181,8 +238,8 @@ func _rest_clip(tgt: Skeleton3D, tgt_path: String) -> Animation:
 		anim.track_set_path(t, NodePath("%s:%s" % [tgt_path, tb]))
 		anim.rotation_track_insert_key(t, 0.0, tgt.get_bone_rest(tgt.find_bone(tb)).basis.get_rotation_quaternion())
 	var p := anim.add_track(Animation.TYPE_POSITION_3D)
-	anim.track_set_path(p, NodePath("%s:Hip_01" % tgt_path))
-	anim.position_track_insert_key(p, 0.0, tgt.get_bone_rest(tgt.find_bone("Hip_01")).origin)
+	anim.track_set_path(p, NodePath("%s:%s" % [tgt_path, HIP]))
+	anim.position_track_insert_key(p, 0.0, tgt.get_bone_rest(tgt.find_bone(HIP)).origin)
 	return anim
 
 

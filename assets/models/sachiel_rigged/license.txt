@@ -1,0 +1,11 @@
+Model Information:
+* title:	Sachiel Dancing
+* source:	https://sketchfab.com/3d-models/sachiel-dancing-5a670ff04a434dfc87a91c4906edce41
+* author:	USER_NAME_USED (https://sketchfab.com/USER_NAME_USED)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Sachiel Dancing" (https://sketchfab.com/3d-models/sachiel-dancing-5a670ff04a434dfc87a91c4906edce41) by USER_NAME_USED (https://sketchfab.com/USER_NAME_USED) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

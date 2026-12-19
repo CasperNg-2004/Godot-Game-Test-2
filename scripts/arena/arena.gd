@@ -1,14 +1,24 @@
 extends Node3D
 ## Generates the placeholder city arena at runtime: ground, boundary walls and
-## a ring of destructible buildings (see building.gd). Buildings block the boss
-## beam, so they act as cover until something knocks them down. Change `seed_value` for a different layout.
+## a dense city of destructible buildings (see building.gd), plus a skyline of
+## background blocks outside the walls. Most buildings are lower than the mech
+## so it feels giant; a few towers rise above it. Buildings block the boss
+## beam, so they act as cover until something knocks them down. Change
+## `seed_value` for a different layout.
 
 @export var arena_size := 320.0
 @export var clear_radius := 55.0
-@export var grid_step := 22.0
-@export_range(0.0, 1.0) var building_chance := 0.55
-@export var min_height := 12.0
-@export var max_height := 60.0
+@export var grid_step := 15.0
+@export_range(0.0, 1.0) var building_chance := 0.75
+## Most buildings are low blocks between these heights (mech is ~9.5 m)...
+@export var min_height := 3.0
+@export var max_height := 11.0
+## ...and this share of them become towers up to tower_max_height.
+@export_range(0.0, 1.0) var tower_chance := 0.12
+@export var tower_max_height := 40.0
+## Background skyline blocks outside the walls (no collision, not destructible).
+@export var skyline_count := 900
+@export var skyline_depth := 260.0
 @export var seed_value := 2015
 ## Keep this much space free around power pylons.
 @export var pylon_clearance := 14.0
@@ -18,6 +28,7 @@ func _ready() -> void:
 	_build_ground()
 	_build_walls()
 	_build_buildings()
+	_build_skyline()
 
 
 func _build_ground() -> void:
@@ -32,7 +43,7 @@ func _build_ground() -> void:
 	body.add_child(shape)
 
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.16, 0.16, 0.17)
+	mat.albedo_color = Color(0.3, 0.31, 0.33)
 	mat.roughness = 0.95
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(arena_size, arena_size)
@@ -43,7 +54,7 @@ func _build_ground() -> void:
 
 	# Simple road grid lines for scale reference.
 	var line_mat := StandardMaterial3D.new()
-	line_mat.albedo_color = Color(0.85, 0.65, 0.15)
+	line_mat.albedo_color = Color(0.92, 0.92, 0.88)
 	line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var half := arena_size * 0.5
 	var x := -half
@@ -86,7 +97,7 @@ func _build_buildings() -> void:
 	# so the group is filled before any _ready() runs.)
 
 	var materials: Array[StandardMaterial3D] = []
-	for c in [Color(0.22, 0.23, 0.27), Color(0.3, 0.3, 0.33), Color(0.18, 0.2, 0.22)]:
+	for c in [Color(0.55, 0.56, 0.6), Color(0.68, 0.64, 0.58), Color(0.45, 0.5, 0.56), Color(0.75, 0.74, 0.72)]:
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c
 		m.roughness = 0.8
@@ -102,7 +113,7 @@ func _build_buildings() -> void:
 	while gx <= half:
 		var gz := -half
 		while gz <= half:
-			var pos := Vector3(gx + rng.randf_range(-4.0, 4.0), 0.0, gz + rng.randf_range(-4.0, 4.0))
+			var pos := Vector3(gx + rng.randf_range(-2.5, 2.5), 0.0, gz + rng.randf_range(-2.5, 2.5))
 			var keep := rng.randf() < building_chance and Vector2(pos.x, pos.z).length() > clear_radius
 			for py in pylons:
 				if Vector2(pos.x - py.x, pos.z - py.z).length() < pylon_clearance:
@@ -115,8 +126,58 @@ func _build_buildings() -> void:
 
 func _add_building(rng: RandomNumberGenerator, pos: Vector3, mat: StandardMaterial3D, glow: Material) -> void:
 	var building := Building.new()
-	building.size = Vector3(rng.randf_range(8.0, 14.0), rng.randf_range(min_height, max_height), rng.randf_range(8.0, 14.0))
+	var height := rng.randf_range(min_height, max_height)
+	if rng.randf() < tower_chance:
+		height = rng.randf_range(max_height, tower_max_height)
+	building.size = Vector3(rng.randf_range(6.0, 11.0), height, rng.randf_range(6.0, 11.0))
 	building.base_material = mat
 	building.glow_material = glow
 	building.position = pos
 	add_child(building)
+
+
+## Cheap background city outside the walls so the arena feels like part of a
+## big city. One MultiMesh = one draw call for all blocks.
+func _build_skyline() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 1
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.6, 0.63, 0.68)
+	mat.roughness = 0.85
+	box.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = box
+	mm.instance_count = skyline_count
+	var half := arena_size * 0.5
+	for i in skyline_count:
+		var p := Vector2.ZERO
+		while true:  # pick a point in the band outside the walls
+			p = Vector2(rng.randf_range(-half - skyline_depth, half + skyline_depth), rng.randf_range(-half - skyline_depth, half + skyline_depth))
+			if absf(p.x) > half + 6.0 or absf(p.y) > half + 6.0:
+				break
+		var far := clampf((maxf(absf(p.x), absf(p.y)) - half) / skyline_depth, 0.0, 1.0)
+		var h := rng.randf_range(6.0, 25.0) + far * rng.randf_range(0.0, 60.0)
+		var size := Vector3(rng.randf_range(8.0, 18.0), h, rng.randf_range(8.0, 18.0))
+		var xf := Transform3D(Basis.IDENTITY.scaled(size), Vector3(p.x, h * 0.5, p.y))
+		mm.set_instance_transform(i, xf)
+		var shade := rng.randf_range(0.8, 1.1)
+		mm.set_instance_color(i, Color(shade, shade, shade * 1.03))
+	mat.vertex_color_use_as_albedo = true
+	var inst := MultiMeshInstance3D.new()
+	inst.name = "Skyline"
+	inst.multimesh = mm
+	add_child(inst)
+	# Ground under the skyline.
+	var gmat := StandardMaterial3D.new()
+	gmat.albedo_color = Color(0.3, 0.31, 0.33)
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(arena_size + skyline_depth * 2.0, arena_size + skyline_depth * 2.0)
+	plane.material = gmat
+	var ground := MeshInstance3D.new()
+	ground.mesh = plane
+	ground.position.y = -0.05
+	add_child(ground)

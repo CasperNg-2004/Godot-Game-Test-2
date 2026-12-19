@@ -2,8 +2,8 @@
 
 A first playable prototype of a 3D action boss fight for PC. You pilot a giant
 bio-mech in a city at dusk and fight one boss. The mood is inspired by classic
-mecha anime. The boss, arena and effects are original placeholders. The player
-mech uses a third-party model supplied by the project owner (see Credits).
+mecha anime. The arena and effects are original. The player mech, rifle and boss use
+third-party models supplied by the project owner (see Credits).
 
 ## How to run
 
@@ -166,3 +166,16 @@ Rifle model: This work is based on "M16 Assault Rifle"
 (https://sketchfab.com/3d-models/m16-assault-rifle-339d0f7b21024387853dd926a5d51b50)
 by Mateusz Woliński (https://sketchfab.com/jeandiz) licensed under CC-BY-4.0
 (http://creativecommons.org/licenses/by/4.0/). Files: `assets/models/m16/`.
+
+Boss model: This work is based on "Sachiel"
+(https://sketchfab.com/3d-models/sachiel-b2b9e4844351447bb267f705de8e3c27)
+by Tigerar1 (https://sketchfab.com/allanromanreyes) licensed under CC-BY-SA-4.0
+(http://creativecommons.org/licenses/by-sa/4.0/). Files: `assets/models/sachiel/`.
+In game the boss uses the rigged version below (`assets/models/sachiel_rigged/`),
+with Orc Idle and Walking from `assets/animations/sachiel/`.
+
+Rigged boss model: This work is based on "Sachiel Dancing"
+(https://sketchfab.com/3d-models/sachiel-dancing-5a670ff04a434dfc87a91c4906edce41)
+licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
+The author name in the downloaded license file was a placeholder
+("USER_NAME_USED"); check the Sketchfab page for the real name.
