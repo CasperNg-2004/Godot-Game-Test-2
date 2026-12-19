@@ -1,60 +1,13 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/player/player.gd" id="1_player"]
+[ext_resource type="PackedScene" path="res://assets/models/eva01/scene.gltf" id="2_eva01"]
+[ext_resource type="AnimationLibrary" path="res://assets/animations/eva01_animations.tres" id="3_evaanims"]
+[ext_resource type="PackedScene" path="res://assets/models/m16/scene.gltf" id="4_m16"]
 
 [sub_resource type="CapsuleShape3D" id="Shape_body"]
 radius = 1.6
 height = 9.0
-
-[sub_resource type="StandardMaterial3D" id="Mat_armor"]
-albedo_color = Color(0.2, 0.22, 0.27, 1)
-metallic = 0.6
-roughness = 0.4
-
-[sub_resource type="StandardMaterial3D" id="Mat_accent"]
-albedo_color = Color(1, 0.5, 0.1, 1)
-emission_enabled = true
-emission = Color(1, 0.45, 0.05, 1)
-emission_energy_multiplier = 1.5
-
-[sub_resource type="StandardMaterial3D" id="Mat_eye"]
-albedo_color = Color(0.4, 1, 0.6, 1)
-emission_enabled = true
-emission = Color(0.3, 1, 0.5, 1)
-emission_energy_multiplier = 3.0
-
-[sub_resource type="CapsuleMesh" id="Mesh_torso"]
-material = SubResource("Mat_armor")
-radius = 1.4
-height = 5.0
-
-[sub_resource type="BoxMesh" id="Mesh_head"]
-material = SubResource("Mat_armor")
-size = Vector3(1.4, 1.6, 1.6)
-
-[sub_resource type="PrismMesh" id="Mesh_horn"]
-material = SubResource("Mat_accent")
-size = Vector3(0.3, 1.4, 0.3)
-
-[sub_resource type="BoxMesh" id="Mesh_visor"]
-material = SubResource("Mat_eye")
-size = Vector3(1.1, 0.25, 0.1)
-
-[sub_resource type="BoxMesh" id="Mesh_arm"]
-material = SubResource("Mat_armor")
-size = Vector3(0.9, 4.0, 0.9)
-
-[sub_resource type="BoxMesh" id="Mesh_shoulder"]
-material = SubResource("Mat_accent")
-size = Vector3(1.4, 0.8, 1.4)
-
-[sub_resource type="BoxMesh" id="Mesh_leg"]
-material = SubResource("Mat_armor")
-size = Vector3(1.0, 3.2, 1.0)
-
-[sub_resource type="BoxMesh" id="Mesh_rifle"]
-material = SubResource("Mat_accent")
-size = Vector3(0.4, 0.5, 3.5)
 
 [sub_resource type="BoxShape3D" id="Shape_melee"]
 size = Vector3(5, 8, 5)
@@ -80,51 +33,23 @@ shape = SubResource("Shape_body")
 
 [node name="Model" type="Node3D" parent="."]
 
-[node name="Placeholder" type="Node3D" parent="Model"]
+[node name="Eva01" parent="Model" instance=ExtResource("2_eva01")]
+transform = Transform3D(-2, 0, 0, 0, 2, 0, 0, 0, -2, 0, 0, 0)
 
-[node name="Torso" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.4, 0)
-mesh = SubResource("Mesh_torso")
+[node name="AnimationPlayer" type="AnimationPlayer" parent="Model/Eva01"]
+libraries = {
+&"": ExtResource("3_evaanims")
+}
+autoplay = &"idle"
 
-[node name="Head" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.5, 0)
-mesh = SubResource("Mesh_head")
+[node name="Rifle" type="Node3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7, 5.2, -1.2)
 
-[node name="Horn" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 0.94, -0.34, 0, 0.34, 0.94, 0, 9.8, -0.5)
-mesh = SubResource("Mesh_horn")
+[node name="M16" parent="Model/Rifle" instance=ExtResource("4_m16")]
+transform = Transform3D(0.0057, 0, 0, 0, 0.0057, 0, 0, 0, 0.0057, 0, 0.58, -0.43)
 
-[node name="Visor" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.6, -0.82)
-mesh = SubResource("Mesh_visor")
-
-[node name="ShoulderL" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.9, 7.4, 0)
-mesh = SubResource("Mesh_shoulder")
-
-[node name="ShoulderR" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.9, 7.4, 0)
-mesh = SubResource("Mesh_shoulder")
-
-[node name="ArmL" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.9, 5, 0)
-mesh = SubResource("Mesh_arm")
-
-[node name="ArmR" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.9, 5, 0)
-mesh = SubResource("Mesh_arm")
-
-[node name="Rifle" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 4.6, -1.2)
-mesh = SubResource("Mesh_rifle")
-
-[node name="LegL" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.7, 1.6, 0)
-mesh = SubResource("Mesh_leg")
-
-[node name="LegR" type="MeshInstance3D" parent="Model/Placeholder"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.7, 1.6, 0)
-mesh = SubResource("Mesh_leg")
+[node name="Muzzle" type="Marker3D" parent="Model/Rifle"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, -3.22)
 
 [node name="MeleeHitbox" type="Area3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5, -4)
@@ -138,9 +63,6 @@ shape = SubResource("Shape_melee")
 [node name="SlashFX" type="MeshInstance3D" parent="MeleeHitbox"]
 transform = Transform3D(0.94, 0.34, 0, -0.34, 0.94, 0, 0, 0, 1, 0, 0, 0)
 mesh = SubResource("Mesh_slash")
-
-[node name="Muzzle" type="Marker3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 4.6, -3)
 
 [node name="CableAttach" type="Marker3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 1.5)

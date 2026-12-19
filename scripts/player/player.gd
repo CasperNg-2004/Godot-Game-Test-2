@@ -49,6 +49,8 @@ const ATTACKS := {
 @export var reload_time := 1.5
 @export var fire_interval := 0.25
 @export var rifle_range := 400.0
+## Speed of the visible bullet (m/s). Damage lands when it arrives.
+@export var bullet_speed := 250.0
 
 @export_group("Power")
 ## Seconds of internal battery when the cable is unplugged.
@@ -74,12 +76,22 @@ const ATTACKS := {
 
 @export_group("Model")
 ## Maps the game's animation names to the clip names inside your imported
-## model. Change the right-hand values to match your FBX clips.
+## model. Change the right-hand values to match your clips. An empty value
+## means "no clip yet": the current animation keeps playing.
+## Clips come from assets/animations/eva01_animations.tres (made by
+## tools/bake_eva_animations.gd).
 @export var animation_names := {
-	"idle": "idle", "run": "run", "dodge": "dodge", "block": "block",
-	"attack_light": "attack_light", "attack_heavy": "attack_heavy",
-	"fire": "fire", "hit": "hit", "death": "death",
+	"idle": "idle", "run": "sprint", "walk": "walk", "dodge": "", "block": "block",
+	"attack_light": "punch", "attack_heavy": "punch",
+	"fire": "fire", "hit": "hit", "death": "",
 }
+## How long the hit flinch plays (seconds).
+@export var hit_anim_time := 1.2
+## The right-hand bone the rifle is attached to.
+@export var rifle_hand_bone := "Hand.R_011"
+@export var rifle_hand_bone_end := "Hand.R_end_022"
+## Playback speed of the run clip. Raise it if the feet look like they slide.
+@export var run_anim_speed := 1.0
 
 var health := 0.0
 var sync_value := 0.0
@@ -103,6 +115,9 @@ var _knockback := Vector3.ZERO
 var _yaw := 0.0
 var _pitch := -0.25
 var _anim: AnimationPlayer
+## While > 0, a one-off clip (fire, hit) plays and locomotion clips wait.
+var _action_anim_timer := 0.0
+var _muzzle_flash: OmniLight3D
 var _cable_mesh := ImmediateMesh.new()
 var _cable_material := StandardMaterial3D.new()
 var _tracer_material := StandardMaterial3D.new()
@@ -113,7 +128,8 @@ var _tracer_material := StandardMaterial3D.new()
 @onready var camera_pivot: Node3D = $CameraPivot
 @onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
 @onready var camera: Camera3D = $CameraPivot/SpringArm3D/Camera3D
-@onready var muzzle: Marker3D = $Muzzle
+@onready var muzzle: Marker3D = $Model/Rifle/Muzzle
+@onready var rifle: Node3D = $Model/Rifle
 @onready var cable_attach: Marker3D = $CableAttach
 @onready var cable_line: MeshInstance3D = $CableLine
 @onready var berserk_light: OmniLight3D = $BerserkLight
@@ -139,6 +155,13 @@ func _ready() -> void:
 	_tracer_material.albedo_color = Color(1.0, 0.85, 0.4)
 
 	_anim = AnimHelper.find_animation_player(model)
+	_mount_rifle()
+	_muzzle_flash = OmniLight3D.new()
+	_muzzle_flash.light_color = Color(1.0, 0.75, 0.35)
+	_muzzle_flash.light_energy = 8.0
+	_muzzle_flash.omni_range = 10.0
+	_muzzle_flash.visible = false
+	muzzle.add_child(_muzzle_flash)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	# Start the fight plugged into the nearest pylon (pylons are ready by then).
 	_plug_into_nearest.call_deferred(true)
@@ -173,6 +196,7 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		return
 	_update_timers(delta)
+	_action_anim_timer = maxf(0.0, _action_anim_timer - delta)
 	_update_power(delta)
 	_update_berserk(delta)
 	_handle_actions()
@@ -310,7 +334,9 @@ func _start_attack(attack_name: String) -> void:
 	_attack_timer = 0.0
 	_attack_hits.clear()
 	rotation.y = _yaw  # swing where the camera is looking
-	AnimHelper.play(_anim, animation_names, "attack_" + attack_name, 0.05)
+	var a: Dictionary = ATTACKS[attack_name]
+	var total := (float(a["windup"]) + float(a["active"]) + float(a["recovery"])) / _speed_mult()
+	AnimHelper.play(_anim, animation_names, "attack_" + attack_name, 0.05, total)
 
 
 ## Damages every receiver inside the melee hitbox once per swing. If both the
@@ -343,7 +369,9 @@ func _try_fire() -> void:
 	ammo_in_mag -= 1
 	_fire_timer = fire_interval
 	rotation.y = _yaw
-	AnimHelper.play(_anim, animation_names, "fire", 0.05)
+	if state == State.FREE and not is_blocking:
+		AnimHelper.play(_anim, animation_names, "fire", 0.08)
+		_action_anim_timer = fire_interval + 0.35
 
 	# Shoot along the camera's centre line so the crosshair is accurate.
 	var from := camera.global_position
@@ -354,15 +382,81 @@ func _try_fire() -> void:
 	var end_point := to
 	if not hit.is_empty():
 		end_point = hit["position"]
-		var collider: Object = hit["collider"]
-		var dealt := 0.0
-		if collider is Hurtbox:
-			dealt = (collider as Hurtbox).apply_hit(rifle_damage * _damage_mult(), self)
-		elif collider.has_method("receive_hit"):  # e.g. a building's body
-			dealt = collider.receive_hit(rifle_damage * _damage_mult(), 1.0, self)
-		_gain_sync(dealt * sync_per_damage_dealt)
-	_spawn_tracer(muzzle.global_position, end_point)
+	var collider: Object = null if hit.is_empty() else hit["collider"]
+	var damage := rifle_damage * _damage_mult()
+	_flash_muzzle()
+	_spawn_bullet(muzzle.global_position, end_point, collider, damage)
 	ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
+
+
+## The aim is decided when the trigger is pulled (camera ray). A glowing round
+## then flies from the muzzle to that point and deals damage on arrival.
+func _spawn_bullet(from: Vector3, to: Vector3, collider: Object, damage: float) -> void:
+	var length := from.distance_to(to)
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.25, 0.25, 2.5)
+	var bullet := MeshInstance3D.new()
+	bullet.mesh = mesh
+	bullet.material_override = _tracer_material
+	bullet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	get_tree().current_scene.add_child(bullet)
+	var up := Vector3.UP if absf((to - from).normalized().dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
+	bullet.look_at_from_position(from, to, up)
+	var tween := bullet.create_tween()
+	tween.tween_property(bullet, "global_position", to, maxf(length / bullet_speed, 0.01))
+	tween.tween_callback(func() -> void:
+		bullet.queue_free()
+		_bullet_arrived(collider, damage))
+
+
+func _bullet_arrived(collider: Object, damage: float) -> void:
+	if collider == null or not is_instance_valid(collider):
+		return
+	var dealt := 0.0
+	if collider is Hurtbox:
+		dealt = (collider as Hurtbox).apply_hit(damage, self)
+	elif collider.has_method("receive_hit"):  # e.g. a building's body
+		dealt = collider.receive_hit(damage, 1.0, self)
+	_gain_sync(dealt * sync_per_damage_dealt)
+
+
+func _flash_muzzle() -> void:
+	_muzzle_flash.visible = true
+	get_tree().create_timer(0.05).timeout.connect(func() -> void: _muzzle_flash.visible = false)
+
+
+## Moves the rifle into the right hand so it follows the animations. Its
+## offset is worked out from the middle of the "fire" clip, so the barrel
+## points straight ahead while shooting.
+func _mount_rifle() -> void:
+	var skeletons := model.find_children("*", "Skeleton3D", true, false)
+	if skeletons.is_empty():
+		return
+	var skel := skeletons[0] as Skeleton3D
+	if skel.find_bone(rifle_hand_bone) < 0:
+		return
+	var hand := skel.find_bone(rifle_hand_bone)
+	var hand_end := skel.find_bone(rifle_hand_bone_end)
+	if _anim and _anim.has_animation(animation_names.get("fire", "")):
+		var clip: String = animation_names["fire"]
+		_anim.play(clip)
+		_anim.seek(_anim.get_animation(clip).length * 0.5, true)
+	var hand_xf := skel.global_transform * skel.get_bone_global_pose(hand)
+	var grip := hand_xf.origin
+	if hand_end >= 0:
+		grip = (grip + (skel.global_transform * skel.get_bone_global_pose(hand_end)).origin) * 0.5
+	var want := Transform3D(global_transform.basis.orthonormalized(), grip)
+	var attach := BoneAttachment3D.new()
+	attach.name = "RifleHand"
+	skel.add_child(attach)
+	attach.bone_name = rifle_hand_bone
+	attach.global_transform = hand_xf
+	rifle.reparent(attach, false)
+	rifle.transform = (hand_xf.orthonormalized().affine_inverse() * want)
+	# Undo the parent's scale so the rifle keeps its own size.
+	rifle.scale = Vector3.ONE / hand_xf.basis.get_scale()
+	if _anim:
+		_anim.play(animation_names.get("idle", "idle"))
 
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:
@@ -538,7 +632,9 @@ func take_damage(amount: float, source_position: Vector3) -> float:
 	if health <= 0.0:
 		_die("Mech destroyed")
 	else:
-		AnimHelper.play(_anim, animation_names, "hit", 0.05)
+		if state == State.FREE and not is_blocking:
+			AnimHelper.play(_anim, animation_names, "hit", 0.05, hit_anim_time)
+			_action_anim_timer = hit_anim_time
 	return dmg
 
 
@@ -549,7 +645,9 @@ func _die(reason: String) -> void:
 	slash_fx.visible = false
 	berserk_light.visible = false
 	AnimHelper.play(_anim, animation_names, "death", 0.1)
-	if _anim == null:
+	if not AnimHelper.has(_anim, animation_names, "death"):
+		if _anim:
+			_anim.pause()
 		# Placeholder "death": tip the model over.
 		create_tween().tween_property(model, "rotation:x", -PI / 2.0, 0.8)
 	died.emit(reason)
@@ -559,8 +657,16 @@ func _update_animation() -> void:
 	if state != State.FREE:
 		return
 	if is_blocking:
-		AnimHelper.play(_anim, animation_names, "block")
-	elif Vector2(velocity.x, velocity.z).length() > 1.0:
+		_action_anim_timer = 0.0
+		AnimHelper.play(_anim, animation_names, "block", 0.1)
+		return
+	if _action_anim_timer > 0.0:
+		return
+	var moving := Vector2(velocity.x, velocity.z).length() > 1.0
+	if moving:
 		AnimHelper.play(_anim, animation_names, "run")
+		if _anim:
+			_anim.speed_scale = run_anim_speed * _speed_mult()
+		return
 	else:
 		AnimHelper.play(_anim, animation_names, "idle")

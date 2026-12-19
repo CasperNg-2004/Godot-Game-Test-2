@@ -1,0 +1,11 @@
+Model Information:
+* title:	Evangelion - Eva 01 Rigged
+* source:	https://sketchfab.com/3d-models/evangelion-eva-01-rigged-cec471affcb445cb9231bba50267191a
+* author:	Tokufans 3D (https://sketchfab.com/najwanazhiim)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Evangelion - Eva 01 Rigged" (https://sketchfab.com/3d-models/evangelion-eva-01-rigged-cec471affcb445cb9231bba50267191a) by Tokufans 3D (https://sketchfab.com/najwanazhiim) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

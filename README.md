@@ -2,7 +2,8 @@
 
 A first playable prototype of a 3D action boss fight for PC. You pilot a giant
 bio-mech in a city at dusk and fight one boss. The mood is inspired by classic
-mecha anime, but all names, designs and assets here are original placeholders.
+mecha anime. The boss, arena and effects are original placeholders. The player
+mech uses a third-party model supplied by the project owner (see Credits).
 
 ## How to run
 
@@ -146,3 +147,22 @@ block, dodge, battery drain, berserk and boss attacks, then prints PASS/FAIL.
   in the editor. Change `seed_value` on the Arena node for a new layout.
 - The hit animation is overridden by idle/run on the next frame. This will be
   fixed when real animations exist and an AnimationTree is added.
+
+## Credits
+
+Player mech model: This work is based on "Evangelion - Eva 01 Rigged"
+(https://sketchfab.com/3d-models/evangelion-eva-01-rigged-cec471affcb445cb9231bba50267191a)
+by Tokufans 3D (https://sketchfab.com/najwanazhiim) licensed under CC-BY-4.0
+(http://creativecommons.org/licenses/by/4.0/). Files: `assets/models/eva01/`.
+Animations: Idle, Walking, Two Cycle Sprint, Punching, Spell Cast (block),
+Firing Rifle and Getting Hit (Mixamo FBX in
+`assets/animations/`) are retargeted onto the model's rig by
+`tools/bake_eva_animations.gd`, which writes `assets/animations/eva01_animations.tres`.
+After adding or changing a clip, add it to the CLIPS list in that script and run:
+`godot --headless --path . --script res://tools/bake_eva_animations.gd`
+Then map it in the Player's `animation_names` in the Inspector.
+
+Rifle model: This work is based on "M16 Assault Rifle"
+(https://sketchfab.com/3d-models/m16-assault-rifle-339d0f7b21024387853dd926a5d51b50)
+by Mateusz Woliński (https://sketchfab.com/jeandiz) licensed under CC-BY-4.0
+(http://creativecommons.org/licenses/by/4.0/). Files: `assets/models/m16/`.
