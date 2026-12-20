@@ -9,6 +9,9 @@ extends CharacterBody3D
 ##            player's power cable on hit.
 ##  - Beam:   red aim line tracks you, then locks and fires. Buildings block it
 ##            but take heavy damage, so cover does not last.
+##  - Cross:  a red cross warning appears on the ground under the player,
+##            then after 2 s a tall red cross of light erupts there. It
+##            cannot be blocked: move out of the cross shape.
 ##  - Volley: a burst of slow homing orbs.
 ##  - Punch:  close-range melee (Mutant Punch clip) when the player is within
 ##            punch_range. Hits in front of the boss at the clip's impact.
@@ -60,6 +63,19 @@ const EXPLOSION_SFX_FROM := 0.78
 @export var beam_telegraph := 1.4
 @export var beam_width := 2.5
 @export var beam_length := 250.0
+## Red cross attack (the most common ranged attack; the beam is now rarer).
+@export var cross_damage := 30.0
+## Warning time before the cross erupts (seconds). Not sped up by enrage.
+@export var cross_telegraph := 2.0
+## Length of each bar of the cross footprint, and its width (metres).
+@export var cross_arm_length := 26.0
+@export var cross_arm_width := 7.0
+## Height of the cross of light (visual; it hits at any height below this).
+@export var cross_height := 70.0
+@export var cross_building_damage := 250.0
+## Chance of each ranged attack when not punching / stomping. The rest is volley.
+@export_range(0.0, 1.0) var cross_chance := 0.5
+@export_range(0.0, 1.0) var beam_chance := 0.15
 @export var volley_count := 5
 @export var volley_interval := 0.25
 @export var projectile_damage := 10.0
@@ -123,6 +139,8 @@ var _cooldown := 4.0
 var _attack := ""
 var _barrier_down_timer := 0.0
 var _beam_dir := Vector3.FORWARD
+var _cross_warning: Node3D
+var _cross_warn_material := StandardMaterial3D.new()
 var _volley_left := 0
 var _volley_timer := 0.0
 var _enraged := false
@@ -232,7 +250,8 @@ func _physics_process(delta: float) -> void:
 				if _cooldown <= 0.0:
 					_choose_attack(dist)
 		State.TELEGRAPH:
-			_timer -= delta * rate
+			# The cross keeps its full warning time even when enraged.
+			_timer -= delta * (1.0 if _attack == "cross" else rate)
 			_update_telegraph(to_player, delta)
 			if _timer <= 0.0:
 				_execute_attack()
@@ -269,7 +288,13 @@ func _choose_attack(dist: float) -> void:
 	elif dist < slam_trigger_range and randf() < 0.7:
 		_attack = "slam"
 	else:
-		_attack = "beam" if randf() < 0.5 else "volley"
+		var r := randf()
+		if r < cross_chance:
+			_attack = "cross"
+		elif r < cross_chance + beam_chance:
+			_attack = "beam"
+		else:
+			_attack = "volley"
 
 	state = State.TELEGRAPH
 	match _attack:
@@ -285,6 +310,18 @@ func _choose_attack(dist: float) -> void:
 			_line_mesh.size = Vector3(beam_aim_width, beam_aim_width, beam_length)
 			_telegraph.mesh = _line_mesh
 			_telegraph.visible = true
+		"cross":
+			_timer = cross_telegraph
+			_telegraph.visible = false
+			# Fixed on the ground where the player stands now, turned to face
+			# the boss, so it can be dodged by moving out of the cross.
+			var at := player.global_position
+			at.y = global_position.y
+			var yaw := atan2(at.x - global_position.x, at.z - global_position.z)
+			_cross_warning.global_transform = Transform3D(Basis(Vector3.UP, yaw), at + Vector3(0.0, 0.2, 0.0))
+			_cross_warning.scale = Vector3.ONE
+			_cross_warning.visible = true
+			status_message.emit("WARNING: cross pattern below you - MOVE!")
 		"volley":
 			_timer = 0.6
 			_telegraph.visible = false
@@ -335,6 +372,10 @@ func _update_telegraph(to_player: Vector3, delta: float) -> void:
 			_beam_charge.visible = true
 			_beam_charge.scale = Vector3.ONE * (0.3 + 2.2 * progress)
 			_charge_material.albedo_color.a = 0.5 + 0.5 * progress
+		"cross":
+			_face(to_player, delta)
+			# Red cross flashes faster and brighter as it is about to erupt.
+			_cross_warn_material.albedo_color = Color(1.0, 0.05, 0.05, 0.3 + 0.6 * progress * absf(sin(t * (6.0 + 24.0 * progress))))
 		"punch":
 			_face(to_player, delta)
 			for g in _hand_glows:
@@ -351,6 +392,8 @@ func _telegraph_total() -> float:
 			return slam_telegraph
 		"beam":
 			return beam_telegraph
+		"cross":
+			return cross_telegraph
 		"punch":
 			return punch_windup + punch_hit_time
 	return 0.6
@@ -368,6 +411,9 @@ func _execute_attack() -> void:
 		"beam":
 			_do_beam()
 			_enter_recover(1.2)
+		"cross":
+			_do_cross()
+			_enter_recover(1.0)
 		"punch":
 			_do_punch()
 			# Let the rest of the clip play out before moving again.
@@ -440,6 +486,83 @@ func _do_beam() -> void:
 	if closest.distance_to(target) <= beam_width + 1.6:
 		player.take_damage(beam_damage, from, self)
 	_spawn_beam_fx(from, to)
+
+
+## Is a world position inside the cross footprint (plus `margin` metres)?
+func _in_cross(xf: Transform3D, pos: Vector3, margin: float) -> bool:
+	var local := xf.affine_inverse() * pos
+	var half_l := cross_arm_length * 0.5 + margin
+	var half_w := cross_arm_width * 0.5 + margin
+	var ax := absf(local.x)
+	var az := absf(local.z)
+	return (ax <= half_w and az <= half_l) or (az <= half_w and ax <= half_l)
+
+
+func _do_cross() -> void:
+	var xf := _cross_warning.global_transform
+	_cross_warning.visible = false
+	var center := xf.origin
+	_play_sfx(LaserExplosionSfx, center, EXPLOSION_SFX_FROM)
+	_spawn_cross_fx(xf)
+	for node in get_tree().get_nodes_in_group("building"):
+		var b := node as Building
+		if _in_cross(xf, b.global_position, maxf(b.size.x, b.size.z) * 0.5):
+			b.receive_hit(cross_building_damage)
+	var offset := player.global_position - center
+	if offset.y < cross_height and _in_cross(xf, player.global_position, 1.5):
+		# Unblockable: the AT Field and perfect block do not stop it.
+		player.take_damage(cross_damage, center, self, true)
+	else:
+		player.add_shake(0.4)
+
+
+## Tall cross of red light that shoots up from the ground, then fades.
+func _spawn_cross_fx(xf: Transform3D) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Normal (not additive) blending so it stays red against the bright sky.
+	mat.albedo_color = Color(1.0, 0.08, 0.06, 0.9)
+	var root := Node3D.new()
+	scene.add_child(root)
+	root.global_transform = Transform3D(xf.basis, xf.origin - Vector3(0.0, 0.2, 0.0))
+	var w := cross_arm_width * 0.6
+	var pillar := BoxMesh.new()
+	pillar.size = Vector3(w, cross_height, w)
+	pillar.material = mat
+	var p := MeshInstance3D.new()
+	p.mesh = pillar
+	p.position.y = cross_height * 0.5
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(p)
+	var bar := BoxMesh.new()
+	bar.size = Vector3(cross_height * 0.55, w, w)
+	bar.material = mat
+	var b := MeshInstance3D.new()
+	b.mesh = bar
+	b.position.y = cross_height * 0.72
+	b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(b)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.15, 0.1)
+	light.light_energy = 10.0
+	light.omni_range = 60.0
+	light.position.y = 10.0
+	root.add_child(light)
+	# Shoot up from the ground, hold briefly, then fade out.
+	root.scale = Vector3(1.0, 0.01, 1.0)
+	var tween := root.create_tween()
+	tween.tween_property(root, "scale", Vector3.ONE, 0.18).set_ease(Tween.EASE_OUT)
+	tween.tween_interval(0.35)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 1.0)
+	tween.parallel().tween_property(light, "light_energy", 0.0, 1.0)
+	tween.parallel().tween_property(root, "scale:x", 0.3, 1.0)
+	tween.parallel().tween_property(root, "scale:z", 0.3, 1.0)
+	tween.tween_callback(root.queue_free)
 
 
 func _fire_projectile() -> void:
@@ -609,6 +732,24 @@ func _build_tells() -> void:
 	_beam_charge = _glow_ball(_charge_material, 0.5)
 	beam_origin.add_child(_beam_charge)
 
+	# Red cross ground warning: two flat crossed bars.
+	_cross_warn_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cross_warn_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_cross_warn_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_cross_warn_material.albedo_color = Color(1.0, 0.05, 0.05, 0.4)
+	_cross_warning = Node3D.new()
+	_cross_warning.top_level = true
+	_cross_warning.visible = false
+	add_child(_cross_warning)
+	for size: Vector3 in [Vector3(cross_arm_width, 0.1, cross_arm_length), Vector3(cross_arm_length, 0.1, cross_arm_width)]:
+		var box := BoxMesh.new()
+		box.size = size
+		box.material = _cross_warn_material
+		var arm := MeshInstance3D.new()
+		arm.mesh = box
+		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_cross_warning.add_child(arm)
+
 	# Hand glows follow the hand bones (updated in _process).
 	var skels := model.find_children("*", "Skeleton3D", true, false)
 	if not skels.is_empty():
@@ -661,6 +802,8 @@ func _set_tell(on: bool) -> void:
 			(mi as MeshInstance3D).material_overlay = _tell_overlay if on else null
 	if not on:
 		_telegraph_fill.visible = false
+		if _cross_warning:
+			_cross_warning.visible = false
 		_beam_charge.visible = false
 		for g in _hand_glows:
 			g.visible = false

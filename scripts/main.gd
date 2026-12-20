@@ -7,6 +7,9 @@ extends Node3D
 
 var _game_over := false
 
+## Background music. Its volume is set on the "Music" bus (60%).
+const BGM_PATH := "res://assets/audio/bgm_battle.ogg"
+
 
 func _ready() -> void:
 	player.health_changed.connect(hud.set_player_health)
@@ -27,6 +30,21 @@ func _ready() -> void:
 	player.emit_all_stats()
 	boss.emit_all_stats()
 	hud.show_message("Break the barrier, then strike the core")
+	_start_bgm()
+
+
+## Loops the battle music from the start of each match.
+func _start_bgm() -> void:
+	var stream := load(BGM_PATH) as AudioStreamOggVorbis
+	if stream == null:
+		return
+	stream.loop = true
+	var bgm := AudioStreamPlayer.new()
+	bgm.name = "BGM"
+	bgm.stream = stream
+	bgm.bus = &"Music"
+	add_child(bgm)
+	bgm.play()
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -825,11 +825,12 @@ func is_invulnerable() -> bool:
 ## Returns the damage actually taken (0 if invulnerable or perfect-blocked).
 ## source: the node that attacked (the boss for punch / stomp / beam, the orb
 ## for projectiles). A perfect block tells the boss through parried().
-func take_damage(amount: float, source_position: Vector3, source: Node = null) -> float:
+## unblockable: hits like the boss's red cross ignore the guard and perfect block.
+func take_damage(amount: float, source_position: Vector3, source: Node = null, unblockable := false) -> float:
 	if is_invulnerable():
 		return 0.0
 	var dmg := amount
-	if is_blocking:
+	if is_blocking and not unblockable:
 		var to_source := source_position - global_position
 		to_source.y = 0.0
 		var forward := -global_transform.basis.z
