@@ -23,6 +23,11 @@ const EVA_CLIPS := {
 	"fire": ["res://assets/animations/Firing Rifle.fbx", true],
 	# The source is 4.6 s; keep the flinch only.
 	"hit": ["res://assets/animations/Getting Hit.fbx", false, 0.6, 2.8],
+	# The source crouches for 0.5 s before leaving the ground; the game jumps
+	# at once, so start near take-off and stop just after landing.
+	"jump": ["res://assets/animations/Jump.fbx", false, 0.55, 1.6],
+	# Berserk activation (Q).
+	"scream": ["res://assets/animations/Zombie Scream.fbx", false],
 }
 
 ## EVA bone -> [Mixamo bone, Mixamo child used for direction (or "" = no
@@ -56,6 +61,8 @@ const SACHIEL_SCENE := "res://assets/models/sachiel_rigged/scene.gltf"
 const SACHIEL_CLIPS := {
 	"idle": ["res://assets/animations/sachiel/Orc Idle.fbx", true],
 	"walk": ["res://assets/animations/sachiel/sachiel_walking.fbx", true],
+	"punch": ["res://assets/animations/sachiel/Mutant Punch.fbx", false],
+	"stomp": ["res://assets/animations/sachiel/Stomping.fbx", false],
 }
 
 var TARGET_SCENE := ""
@@ -63,6 +70,10 @@ var OUTPUT := ""
 var CLIPS := {}
 var MAP := {}
 var HIP := "Hip_01"
+## Bone name prefix of the clip being baked. Mixamo exports use "mixamorig_"
+## or "mixamorig1_" (the new Sachiel clips); the maps are written with
+## "mixamorig_" and translated per clip.
+var SRC_PREFIX := "mixamorig_"
 
 
 func _initialize() -> void:
@@ -141,6 +152,11 @@ func _run() -> void:
 		root.add_child(src_root)
 		var src: Skeleton3D = src_root.find_children("*", "Skeleton3D", true, false)[0]
 		var ap: AnimationPlayer = src_root.find_children("*", "AnimationPlayer", true, false)[0]
+		SRC_PREFIX = "mixamorig_"
+		for i in src.get_bone_count():
+			if src.get_bone_name(i).ends_with("Hips"):
+				SRC_PREFIX = src.get_bone_name(i).trim_suffix("Hips")
+				break
 		var src_anim_name: String = ap.get_animation_list()[0]
 		var src_len := ap.get_animation(src_anim_name).length
 		var spec: Array = CLIPS[clip_name]
@@ -155,17 +171,17 @@ func _run() -> void:
 		var src_rest_rot := {}
 		for tb: String in MAP:
 			var m: Array = MAP[tb]
-			var sb := src.find_bone(m[0])
+			var sb := _src_bone(src, m[0])
 			var ti := tgt.find_bone(tb)
 			assert(sb >= 0 and ti >= 0, "missing bone %s / %s" % [tb, m[0]])
 			src_rest_rot[tb] = _rot(src, src.get_bone_global_pose(sb))
 			var a := Quaternion.IDENTITY
 			if m[1] != "":
-				var sd := _pos(src, src.get_bone_global_pose(src.find_bone(m[1]))) - _pos(src, src.get_bone_global_pose(sb))
+				var sd := _pos(src, src.get_bone_global_pose(_src_bone(src, m[1]))) - _pos(src, src.get_bone_global_pose(sb))
 				var td := _pos(tgt, tgt.get_bone_global_rest(tgt.find_bone(m[2]))) - _pos(tgt, tgt.get_bone_global_rest(ti))
 				a = Quaternion(td.normalized(), sd.normalized())
 			align[tb] = a
-		var src_hip := src.find_bone("mixamorig_Hips")
+		var src_hip := _src_bone(src, "mixamorig_Hips")
 		var src_hip_rest := _pos(src, src.get_bone_global_pose(src_hip))
 		var tgt_hip := tgt.find_bone(HIP)
 		var hip_scale := _pos(tgt, tgt.get_bone_global_rest(tgt_hip)).y / maxf(src_hip_rest.y, 0.001)
@@ -201,7 +217,7 @@ func _run() -> void:
 				else:
 					parent_world = _rot(tgt, tgt.get_bone_global_rest(parent))
 				if MAP.has(tb):
-					var sb := src.find_bone(MAP[tb][0])
+					var sb := _src_bone(src, MAP[tb][0])
 					var delta: Quaternion = _rot(src, src.get_bone_global_pose(sb)) * (src_rest_rot[tb] as Quaternion).inverse()
 					var w: Quaternion = delta * (align[tb] as Quaternion) * _rot(tgt, tgt.get_bone_global_rest(ti))
 					world[ti] = w
@@ -241,6 +257,10 @@ func _rest_clip(tgt: Skeleton3D, tgt_path: String) -> Animation:
 	anim.track_set_path(p, NodePath("%s:%s" % [tgt_path, HIP]))
 	anim.position_track_insert_key(p, 0.0, tgt.get_bone_rest(tgt.find_bone(HIP)).origin)
 	return anim
+
+
+func _src_bone(src: Skeleton3D, bone_name: String) -> int:
+	return src.find_bone(bone_name.replace("mixamorig_", SRC_PREFIX))
 
 
 func _depth(skel: Skeleton3D, bone: int) -> int:

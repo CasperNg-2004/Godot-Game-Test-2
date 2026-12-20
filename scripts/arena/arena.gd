@@ -22,6 +22,27 @@ extends Node3D
 @export var seed_value := 2015
 ## Keep this much space free around power pylons.
 @export var pylon_clearance := 14.0
+## Every this-many-th row of the building grid becomes a road (both ways).
+@export var road_every := 3
+@export var road_width := 9.0
+@export var sidewalk_width := 2.0
+
+@export_group("Tokyo-3 facilities")
+@export var power_poles := true
+## Metres between power poles along a road.
+@export var pole_spacing := 15.0
+## Armoured weapon towers (destructible, decorative: they do not shoot).
+@export_range(0, 20) var weapon_buildings := 6
+## Road crossings that get armoured barriers at their corners.
+@export_range(0, 20) var barrier_crossings := 6
+@export var train_track := true
+@export_group("")
+
+## Empty building slots (inside blocks, away from roads, plaza and pylons),
+## filled by _build_buildings() and used for facilities.
+var free_slots: Array[Vector3] = []
+## Facade texture for the destructible buildings.
+@export_file("*.png") var building_texture_path := "res://assets/textures/building.png"
 
 
 func _ready() -> void:
@@ -29,6 +50,10 @@ func _ready() -> void:
 	_build_walls()
 	_build_buildings()
 	_build_skyline()
+	var facilities := CityFacilities.new()
+	facilities.name = "Facilities"
+	add_child(facilities)
+	facilities.build(self)
 
 
 func _build_ground() -> void:
@@ -52,23 +77,8 @@ func _build_ground() -> void:
 	mesh.mesh = plane
 	body.add_child(mesh)
 
-	# Simple road grid lines for scale reference.
-	var line_mat := StandardMaterial3D.new()
-	line_mat.albedo_color = Color(0.92, 0.92, 0.88)
-	line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var half := arena_size * 0.5
-	var x := -half
-	while x <= half:
-		for horizontal in [true, false]:
-			var strip := PlaneMesh.new()
-			strip.size = Vector2(0.4, arena_size) if horizontal else Vector2(arena_size, 0.4)
-			strip.material = line_mat
-			var m := MeshInstance3D.new()
-			m.mesh = strip
-			m.position = Vector3(x, 0.02, 0.0) if horizontal else Vector3(0.0, 0.02, x)
-			body.add_child(m)
-		x += grid_step * 2.0
 	add_child(body)
+	_build_roads()
 
 
 func _build_walls() -> void:
@@ -96,11 +106,20 @@ func _build_buildings() -> void:
 	# (power_pylon.tscn puts its root in this group in the scene file itself,
 	# so the group is filled before any _ready() runs.)
 
+	# Office-window facade texture. Triplanar mapping in the building's own
+	# space keeps the windows the same size on every building, whatever its
+	# size (one texture tile = about 12 m wide x 18 m tall). The colours are
+	# light tints so the texture shows; damage still darkens them.
+	var facade: Texture2D = load(building_texture_path) if ResourceLoader.exists(building_texture_path) else null
 	var materials: Array[StandardMaterial3D] = []
-	for c in [Color(0.55, 0.56, 0.6), Color(0.68, 0.64, 0.58), Color(0.45, 0.5, 0.56), Color(0.75, 0.74, 0.72)]:
+	for c in [Color(1.0, 1.0, 1.0), Color(1.0, 0.94, 0.86), Color(0.86, 0.92, 1.0), Color(0.92, 0.92, 0.92)]:
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c
-		m.roughness = 0.8
+		m.roughness = 0.6
+		if facade:
+			m.albedo_texture = facade
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(1.0 / 12.0, 1.0 / 18.0, 1.0 / 12.0)
 		materials.append(m)
 	var glow := StandardMaterial3D.new()
 	glow.albedo_color = Color(1.0, 0.5, 0.1)
@@ -110,18 +129,147 @@ func _build_buildings() -> void:
 
 	var half := arena_size * 0.5 - grid_step
 	var gx := -half
+	var ix := 0
 	while gx <= half:
 		var gz := -half
+		var iz := 0
 		while gz <= half:
 			var pos := Vector3(gx + rng.randf_range(-2.5, 2.5), 0.0, gz + rng.randf_range(-2.5, 2.5))
 			var keep := rng.randf() < building_chance and Vector2(pos.x, pos.z).length() > clear_radius
 			for py in pylons:
 				if Vector2(pos.x - py.x, pos.z - py.z).length() < pylon_clearance:
 					keep = false
+			# Roads run along every road_every-th row and column.
+			var on_road := ix % road_every == 0 or iz % road_every == 0
+			if on_road:
+				keep = false
+			elif not keep and Vector2(pos.x, pos.z).length() > clear_radius:
+				var near_pylon := false
+				for py in pylons:
+					if Vector2(pos.x - py.x, pos.z - py.z).length() < pylon_clearance:
+						near_pylon = true
+				if not near_pylon:
+					free_slots.append(Vector3(gx, 0.0, gz))
 			if keep:
 				_add_building(rng, pos, materials[rng.randi() % materials.size()], glow)
 			gz += grid_step
+			iz += 1
 		gx += grid_step
+		ix += 1
+
+
+## Road centre lines (same on X and Z): every `road_every`-th row of the
+## building grid is a road instead of buildings.
+func road_positions() -> Array[float]:
+	var out: Array[float] = []
+	var half := arena_size * 0.5 - grid_step
+	var g := -half
+	var i := 0
+	while g <= half + 0.01:
+		if i % road_every == 0:
+			out.append(g)
+		g += grid_step
+		i += 1
+	return out
+
+
+## Asphalt roads with dashed centre lines, edge lines and raised sidewalks.
+## Visual only (no collision), so they never block the mechs or the boss.
+## Sidewalks and markings stop at crossings.
+func _build_roads() -> void:
+	var roads := road_positions()
+	var half := arena_size * 0.5
+	var road_half := road_width * 0.5
+	var corridor_half := road_half + sidewalk_width
+
+	var asphalt := StandardMaterial3D.new()
+	asphalt.albedo_color = Color(0.13, 0.13, 0.14)
+	asphalt.roughness = 0.9
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.95, 0.95, 0.9)
+	paint.roughness = 0.7
+	var yellow := StandardMaterial3D.new()
+	yellow.albedo_color = Color(0.95, 0.75, 0.15)
+	yellow.roughness = 0.7
+	var curb := StandardMaterial3D.new()
+	curb.albedo_color = Color(0.62, 0.62, 0.6)
+	curb.roughness = 0.85
+
+	var root := Node3D.new()
+	root.name = "Roads"
+	add_child(root)
+
+	# Asphalt strips across the whole arena (crossings simply overlap).
+	for r in roads:
+		for along_x in [true, false]:
+			var strip := PlaneMesh.new()
+			strip.size = Vector2(arena_size, road_width) if along_x else Vector2(road_width, arena_size)
+			strip.material = asphalt
+			var m := MeshInstance3D.new()
+			m.mesh = strip
+			m.position = Vector3(0.0, 0.03, r) if along_x else Vector3(r, 0.03, 0.0)
+			root.add_child(m)
+
+	# Stretches between crossings (and the arena walls) along one road.
+	var bounds: Array[Vector2] = []
+	var prev := -half
+	for r in roads:
+		bounds.append(Vector2(prev, r - corridor_half))
+		prev = r + corridor_half
+	bounds.append(Vector2(prev, half))
+
+	var dash := BoxMesh.new()
+	dash.size = Vector3(3.0, 0.02, 0.3)
+	dash.material = yellow
+	var edge := BoxMesh.new()
+	edge.size = Vector3(1.0, 0.02, 0.25)
+	edge.material = paint
+	var walk := BoxMesh.new()
+	walk.size = Vector3(1.0, 0.25, sidewalk_width)
+	walk.material = curb
+
+	var dashes: Array[Transform3D] = []
+	var edges: Array[Transform3D] = []
+	var walks: Array[Transform3D] = []
+	for r in roads:
+		for along_x in [true, false]:
+			var rot := Basis.IDENTITY if along_x else Basis(Vector3.UP, PI / 2.0)
+			for b in bounds:
+				var length := b.y - b.x
+				if length <= 1.0:
+					continue
+				var mid := (b.x + b.y) * 0.5
+				# Dashed centre line: 3 m dash, 3 m gap.
+				var d := b.x + 2.0
+				while d + 1.5 < b.y:
+					dashes.append(_road_xf(rot, along_x, d + 1.5, r, 0.05, Vector3.ONE))
+					d += 6.0
+				for side in [-1.0, 1.0]:
+					edges.append(_road_xf(rot, along_x, mid, r + side * (road_half - 0.5), 0.05, Vector3(length, 1.0, 1.0)))
+					walks.append(_road_xf(rot, along_x, mid, r + side * (road_half + sidewalk_width * 0.5), 0.125, Vector3(length, 1.0, 1.0)))
+	_add_multimesh(root, dash, dashes)
+	_add_multimesh(root, edge, edges)
+	_add_multimesh(root, walk, walks)
+
+
+## Transform for a piece lying along a road. `along` is the position along the
+## road, `across` the road's centre coordinate (plus any sideways offset).
+func _road_xf(rot: Basis, along_x: bool, along: float, across: float, y: float, scale_v: Vector3) -> Transform3D:
+	var pos := Vector3(along, y, across) if along_x else Vector3(across, y, along)
+	return Transform3D(rot * Basis.from_scale(scale_v), pos)
+
+
+func _add_multimesh(parent: Node, mesh: Mesh, xforms: Array[Transform3D]) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
+	var inst := MultiMeshInstance3D.new()
+	inst.multimesh = mm
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(inst)
 
 
 func _add_building(rng: RandomNumberGenerator, pos: Vector3, mat: StandardMaterial3D, glow: Material) -> void:

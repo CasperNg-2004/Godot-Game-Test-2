@@ -14,6 +14,8 @@ func _ready() -> void:
 	player.ammo_changed.connect(hud.set_ammo)
 	player.power_changed.connect(hud.set_power)
 	player.berserk_changed.connect(hud.set_berserk)
+	player.berserk_denied.connect(hud.deny_berserk)
+	player.weapon_mode_changed.connect(hud.set_weapon_mode)
 	player.status_message.connect(hud.show_message)
 	player.died.connect(_on_player_died)
 

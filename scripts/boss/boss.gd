@@ -1,4 +1,4 @@
-﻿class_name Boss
+class_name Boss
 extends CharacterBody3D
 ## The boss. It is protected by a barrier that soaks all damage until it is
 ## broken. While the barrier is down the boss takes real damage, and hits on
@@ -10,6 +10,8 @@ extends CharacterBody3D
 ##  - Beam:   red aim line tracks you, then locks and fires. Buildings block it
 ##            but take heavy damage, so cover does not last.
 ##  - Volley: a burst of slow homing orbs.
+##  - Punch:  close-range melee (Mutant Punch clip) when the player is within
+##            punch_range. Hits in front of the boss at the clip's impact.
 ## Below 50% health it becomes enraged and attacks faster.
 
 signal health_changed(current: float, maximum: float)
@@ -20,6 +22,14 @@ signal died
 enum State { CHASE, TELEGRAPH, ATTACK, RECOVER, STUNNED, DEAD }
 
 const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
+const LaserExplosionSfx := preload("res://assets/audio/evangelion-laser-explosion.mp3")
+const AtFieldImpactSfx := preload("res://assets/audio/at-field-impact.mp3")
+const AtFieldTexture := preload("res://assets/textures/at-field.png")
+## evangelion-laser-explosion.mp3 holds both sounds: the laser shot from
+## 0.10 s to 0.78 s, then the explosion (heavy bass hit at 0.78 s) to the end.
+const LASER_SFX_FROM := 0.10
+const LASER_SFX_TO := 0.78
+const EXPLOSION_SFX_FROM := 0.78
 
 @export_group("Health")
 @export var max_health := 1200.0
@@ -43,6 +53,9 @@ const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
 @export var slam_radius := 16.0
 @export var slam_damage := 30.0
 @export var slam_telegraph := 1.1
+## Seconds into the Stomping clip when the foot lands (the shockwave fires then).
+@export var stomp_impact_time := 0.7
+@export var stomp_clip_length := 1.8
 @export var beam_damage := 25.0
 @export var beam_telegraph := 1.4
 @export var beam_width := 2.5
@@ -51,6 +64,13 @@ const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
 @export var volley_interval := 0.25
 @export var projectile_damage := 10.0
 @export var projectile_speed := 30.0
+## Melee punch, used instead of the other attacks when the player is this close.
+@export var punch_range := 6.5
+@export var punch_damage := 20.0
+## Seconds into the punch clip when the blow lands (clip is 1.1 s).
+@export var punch_hit_time := 0.55
+@export var punch_clip_length := 1.1
+@export var punch_knockback := 18.0
 ## Damage the boss's attacks deal to buildings (they are far stronger
 ## against scenery than against the player's armor).
 @export var slam_building_damage := 150.0
@@ -65,7 +85,7 @@ const ProjectileScript := preload("res://scripts/boss/boss_projectile.gd")
 ## Maps the game's animation names to clip names inside your imported model.
 @export var animation_names := {
 	"idle": "idle", "walk": "walk", "slam": "idle", "beam": "idle",
-	"volley": "idle", "stunned": "idle", "death": "",
+	"volley": "idle", "punch": "punch", "stomp": "stomp", "stunned": "idle", "death": "",
 }
 
 var health := 0.0
@@ -89,6 +109,7 @@ var _beam_material := StandardMaterial3D.new()
 var _ring_mesh := CylinderMesh.new()
 var _line_mesh := BoxMesh.new()
 var _telegraph: MeshInstance3D
+var _stomp_started := false
 
 @onready var model: Node3D = $Model
 @onready var barrier_mesh: MeshInstance3D = $Barrier
@@ -200,7 +221,9 @@ func _face(direction: Vector3, delta: float) -> void:
 # --------------------------------------------------------------- attacks ---
 
 func _choose_attack(dist: float) -> void:
-	if dist < slam_trigger_range and randf() < 0.7:
+	if dist <= punch_range:
+		_attack = "punch"
+	elif dist < slam_trigger_range and randf() < 0.7:
 		_attack = "slam"
 	else:
 		_attack = "beam" if randf() < 0.5 else "volley"
@@ -212,6 +235,7 @@ func _choose_attack(dist: float) -> void:
 			_telegraph.mesh = _ring_mesh
 			_telegraph.global_transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0.0, 0.15, 0.0))
 			_telegraph.visible = true
+			_stomp_started = false
 		"beam":
 			_timer = beam_telegraph
 			_beam_dir = _aim_at_player()
@@ -221,8 +245,15 @@ func _choose_attack(dist: float) -> void:
 		"volley":
 			_timer = 0.6
 			_telegraph.visible = false
-	# Stand still (idle) for the whole attack: wind-up, attack and recovery.
-	AnimHelper.play(_anim, animation_names, "idle")
+		"punch":
+			# No ground marker: the wind-up of the clip is the warning.
+			_timer = punch_hit_time
+			_telegraph.visible = false
+	if _attack == "punch":
+		AnimHelper.play(_anim, animation_names, "punch")
+	else:
+		# Stand still (idle) for the whole attack: wind-up, attack and recovery.
+		AnimHelper.play(_anim, animation_names, "idle")
 
 
 func _update_telegraph(to_player: Vector3, delta: float) -> void:
@@ -230,6 +261,11 @@ func _update_telegraph(to_player: Vector3, delta: float) -> void:
 		"slam":
 			var pulse := 0.25 + 0.2 * absf(sin(_timer * 12.0))
 			_telegraph_material.albedo_color.a = pulse
+			# Start the Stomping clip so its foot lands as the wind-up ends.
+			if not _stomp_started and _timer <= stomp_impact_time:
+				_stomp_started = true
+				var rate := enrage_speed_mult if _enraged else 1.0
+				AnimHelper.play(_anim, animation_names, "stomp", 0.1, stomp_clip_length / rate)
 		"beam":
 			# Track the player for most of the wind-up, then lock the aim.
 			if _timer > beam_telegraph * 0.3:
@@ -238,6 +274,8 @@ func _update_telegraph(to_player: Vector3, delta: float) -> void:
 			var from := beam_origin.global_position
 			_place_line(_telegraph, from, from + _beam_dir * beam_length)
 			_telegraph_material.albedo_color.a = 0.5
+		"punch":
+			_face(to_player, delta)
 
 
 func _execute_attack() -> void:
@@ -245,10 +283,15 @@ func _execute_attack() -> void:
 	match _attack:
 		"slam":
 			_do_slam()
+			# Rest of the Stomping clip (about 1.1 s) plays during recovery.
 			_enter_recover(1.0)
 		"beam":
 			_do_beam()
 			_enter_recover(1.2)
+		"punch":
+			_do_punch()
+			# Let the rest of the clip play out before moving again.
+			_enter_recover(maxf(punch_clip_length - punch_hit_time, 0.0) + 0.2)
 		"volley":
 			state = State.ATTACK
 			_volley_left = volley_count
@@ -281,6 +324,18 @@ func _do_slam() -> void:
 			player.apply_knockback(flat.normalized() * 30.0 + Vector3.UP * 8.0)
 
 
+func _do_punch() -> void:
+	var offset := player.global_position - global_position
+	var flat := Vector3(offset.x, 0.0, offset.z)
+	var forward := -global_transform.basis.z
+	forward.y = 0.0
+	# Only hits a player in front of the boss and still in reach.
+	if flat.length() <= punch_range + 1.0 and offset.y < 6.0 and forward.normalized().dot(flat.normalized()) > 0.3:
+		var dealt := player.take_damage(punch_damage, global_position)
+		if dealt > 0.0:
+			player.apply_knockback(flat.normalized() * punch_knockback + Vector3.UP * 4.0)
+
+
 func _do_beam() -> void:
 	var from := beam_origin.global_position
 	var to := from + _beam_dir * beam_length
@@ -292,6 +347,10 @@ func _do_beam() -> void:
 		# The beam blasts the building it hits (it still stops there this shot).
 		if hit["collider"].has_method("receive_hit"):
 			hit["collider"].receive_hit(beam_building_damage)
+	# Laser sound from the boss as it fires; explosion and flash where it hits.
+	_play_sfx(LaserExplosionSfx, from, LASER_SFX_FROM, LASER_SFX_TO - LASER_SFX_FROM)
+	_play_sfx(LaserExplosionSfx, to, EXPLOSION_SFX_FROM)
+	_spawn_explosion_fx(to)
 	var target := player.global_position + Vector3(0.0, 4.5, 0.0)
 	var closest := Geometry3D.get_closest_point_to_segment(target, from, to)
 	if closest.distance_to(target) <= beam_width + 1.6:
@@ -357,6 +416,84 @@ func _spawn_shockwave() -> void:
 	tween.tween_callback(ring.queue_free)
 
 
+## Plays part of a sound at a world position. length <= 0 plays to the end.
+func _play_sfx(stream: AudioStream, pos: Vector3, from := 0.0, length := 0.0) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = stream
+	p.bus = &"SFX"
+	p.unit_size = 40.0  # the city is huge: keep sounds audible across it
+	p.max_distance = 600.0
+	scene.add_child(p)
+	p.global_position = pos
+	p.play(from)
+	var life := length if length > 0.0 else maxf(stream.get_length() - from, 0.1)
+	get_tree().create_timer(life).timeout.connect(p.queue_free)
+
+
+func _spawn_explosion_fx(pos: Vector3) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.55, 0.1, 0.9)
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 2.0
+	mesh.material = mat
+	var ball := MeshInstance3D.new()
+	ball.mesh = mesh
+	scene.add_child(ball)
+	ball.global_position = pos
+	ball.scale = Vector3.ONE * 1.5
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.5, 0.1)
+	light.light_energy = 8.0
+	light.omni_range = 30.0
+	ball.add_child(light)
+	var tween := ball.create_tween()
+	tween.tween_property(ball, "scale", Vector3.ONE * 9.0, 0.45).set_ease(Tween.EASE_OUT)
+	tween.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.6)
+	tween.parallel().tween_property(light, "light_energy", 0.0, 0.6)
+	tween.tween_callback(ball.queue_free)
+
+
+## AT field hit: orange octagon (at-field.png) flashes on the barrier at the
+## side facing the attacker, plus the impact sound.
+func _at_field_hit(source: Node) -> void:
+	var center := barrier_mesh.global_position
+	var radius := 5.0
+	var sphere := barrier_mesh.mesh as SphereMesh
+	if sphere:
+		radius = sphere.radius * 1.05
+	var dir := -global_transform.basis.z
+	if source is Node3D:
+		var to_src := (source as Node3D).global_position + Vector3(0.0, 4.5, 0.0) - center
+		if to_src.length() > 0.1:
+			dir = to_src.normalized()
+	var pos := center + dir * radius
+	_play_sfx(AtFieldImpactSfx, pos)
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var spr := Sprite3D.new()
+	spr.texture = AtFieldTexture
+	spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	spr.shaded = false
+	spr.no_depth_test = true
+	spr.pixel_size = 9.0 / AtFieldTexture.get_width()  # about 9 m wide
+	scene.add_child(spr)
+	spr.global_position = pos
+	var tween := spr.create_tween()
+	tween.tween_property(spr, "scale", Vector3.ONE * 1.4, 0.3).from(Vector3.ONE * 0.6)
+	# Over-bright tint so the pale rings stand out against the orange barrier.
+	tween.tween_callback(spr.queue_free)
+
+
 func _flash_barrier() -> void:
 	_barrier_material.albedo_color.a = 0.7
 	var tween := create_tween()
@@ -366,13 +503,14 @@ func _flash_barrier() -> void:
 # ---------------------------------------------------------------- damage ---
 
 ## Called by Hurtbox. Returns the damage actually dealt.
-func receive_hit(amount: float, multiplier: float, _source: Node) -> float:
+func receive_hit(amount: float, multiplier: float, source: Node) -> float:
 	if state == State.DEAD:
 		return 0.0
 	if barrier > 0.0:
 		var absorbed := minf(amount, barrier)
 		barrier -= amount
 		_flash_barrier()
+		_at_field_hit(source)
 		if barrier <= 0.0:
 			_break_barrier()
 		barrier_changed.emit(maxf(barrier, 0.0), barrier_max)

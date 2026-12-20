@@ -4,6 +4,7 @@
 [ext_resource type="PackedScene" path="res://assets/models/eva01/scene.gltf" id="2_eva01"]
 [ext_resource type="AnimationLibrary" path="res://assets/animations/eva01_animations.tres" id="3_evaanims"]
 [ext_resource type="PackedScene" path="res://assets/models/m16/scene.gltf" id="4_m16"]
+[ext_resource type="Script" path="res://scripts/common/footsteps.gd" id="5_steps"]
 
 [sub_resource type="CapsuleShape3D" id="Shape_body"]
 radius = 1.6
@@ -90,3 +91,9 @@ margin = 0.5
 current = true
 fov = 70.0
 far = 1000.0
+
+[node name="Footsteps" type="Node3D" parent="."]
+script = ExtResource("5_steps")
+left_foot = "Toe.L"
+right_foot = "Toe.R"
+volume_db = -10.0

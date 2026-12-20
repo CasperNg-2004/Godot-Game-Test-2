@@ -4,6 +4,7 @@
 [ext_resource type="PackedScene" path="res://assets/models/sachiel_rigged/scene.gltf" id="9_sachiel"]
 [ext_resource type="AnimationLibrary" path="res://assets/animations/sachiel_animations.tres" id="10_sachanims"]
 [ext_resource type="Script" path="res://scripts/common/hurtbox.gd" id="2_hurtbox"]
+[ext_resource type="Script" path="res://scripts/common/footsteps.gd" id="11_steps"]
 
 [sub_resource type="CapsuleShape3D" id="Shape_body"]
 radius = 1.96
@@ -95,3 +96,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.33, -1.47)
 
 [node name="ProjectileSpawn" type="Marker3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6.86, -1.96)
+
+[node name="Footsteps" type="Node3D" parent="."]
+script = ExtResource("11_steps")

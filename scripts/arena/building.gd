@@ -16,6 +16,14 @@ const HEALTH_PER_METER := 2.0
 const RUBBLE_CHUNKS := 6
 ## Seconds rubble can tumble before it is frozen in place.
 const RUBBLE_SETTLE_TIME := 4.0
+## Collapse sound. The file starts with 0.9 s of silence, which is skipped.
+const CollapseSfx := preload("res://assets/audio/house-collapse.mp3")
+const COLLAPSE_SFX_FROM := 0.9
+## At most this many collapse sounds play at once (a slam can flatten a
+## whole block; more would just be noise).
+const MAX_COLLAPSE_SOUNDS := 3
+
+static var _collapse_sounds := 0
 
 var size := Vector3(10, 30, 10)
 var base_material: StandardMaterial3D
@@ -93,6 +101,14 @@ func receive_hit(amount: float, _multiplier := 1.0, _source: Node = null) -> flo
 	return 0.0
 
 
+## Adds a piece of decoration (e.g. turrets on a weapon building). It is placed
+## relative to the building's base centre and hides with the building when it
+## collapses. Call after the building is in the tree.
+func add_decoration(node: Node3D, base_offset: Vector3) -> void:
+	_visual.add_child(node)
+	node.position = base_offset - Vector3(0.0, size.y * 0.5, 0.0)
+
+
 func _shake() -> void:
 	var tween := create_tween()
 	for i in 3:
@@ -108,7 +124,27 @@ func _collapse() -> void:
 	_visual.visible = false
 	_lamp.visible = false
 	_spawn_rubble()
+	_play_collapse_sound()
 	destroyed.emit(self)
+
+
+func _play_collapse_sound() -> void:
+	if _collapse_sounds >= MAX_COLLAPSE_SOUNDS:
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = CollapseSfx
+	p.bus = &"SFX"
+	p.unit_size = 40.0
+	p.max_distance = 600.0
+	p.pitch_scale = randf_range(0.9, 1.1)
+	add_child(p)
+	p.position.y = size.y * 0.3
+	_collapse_sounds += 1
+	# Count down when the player leaves the tree, also if the level is freed
+	# before the sound ends.
+	p.tree_exiting.connect(func() -> void: _collapse_sounds -= 1)
+	p.finished.connect(p.queue_free)
+	p.play(COLLAPSE_SFX_FROM)
 
 
 func _spawn_rubble() -> void:

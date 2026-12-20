@@ -84,10 +84,36 @@ func _run() -> void:
 	await _frames(60)
 	_check(player.battery < batt, "battery drains when unplugged (%.2f -> %.2f)" % [batt, player.battery])
 
-	# Berserk.
+	# Weapon modes: knife hides the rifle and vice versa.
+	player.state = Player.State.FREE
+	player._set_weapon_mode(Player.WeaponMode.KNIFE)
+	_check(player._knife.visible and not player.rifle.visible, "knife mode shows knife, hides rifle")
+	player._start_combo_attack()
+	_check(player.state == Player.State.ATTACK and player._attack_name == "light", "knife combo starts with a light slash")
+	await _frames(60)
+	player._set_weapon_mode(Player.WeaponMode.RIFLE)
+	_check(player.rifle.visible and not player._knife.visible, "rifle mode shows rifle, hides knife")
+
+	# Jump.
+	await _frames(10)
+	player._start_jump()
+	await _frames(12)
+	_check(player.is_jumping and player.global_position.y > 1.0, "jump leaves the ground (y %.1f)" % player.global_position.y)
+	await _frames(90)
+	_check(not player.is_jumping and player.is_on_floor(), "jump lands")
+
+	# Berserk: denied when rage is not full.
+	var denied := [false]
+	player.berserk_denied.connect(func() -> void: denied[0] = true)
+	player.sync_value = 10.0
+	player._try_berserk()
+	_check(denied[0] and player.state == Player.State.FREE and player.berserk_time == 0.0, "Q denied when rage not full")
+	# Full rage: scream (invulnerable), then berserk.
 	player._gain_sync(1000.0)
 	player._try_berserk()
-	_check(player.berserk_time > 0.0 and player._damage_mult() == player.berserk_damage_mult, "berserk activates at full sync")
+	_check(player.state == Player.State.SCREAM and player.take_damage(50.0, front) == 0.0, "scream is invulnerable")
+	await _frames(int(player.scream_time * 60.0) + 10)
+	_check(player.berserk_time > 0.0 and player._damage_mult() == player.berserk_damage_mult, "berserk activates after the scream")
 	batt = player.battery
 	await _frames(30)
 	_check(is_equal_approx(player.battery, batt), "battery frozen during berserk")

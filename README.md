@@ -19,14 +19,14 @@ The mouse is captured while playing. Press **Esc** to free it, click to capture 
 | --- | --- |
 | Move | W A S D |
 | Look / aim | Mouse |
-| Light attack | Left mouse |
-| Heavy attack | Right mouse |
-| Block (hold) | Shift |
-| Dodge (brief invulnerability) | Space |
-| Fire rifle (hold) | F |
-| Reload | R |
-| Plug in / eject power cable | E (near a pylon) |
-| Berserk (when sync is full) | V |
+| Attack with current weapon (knife combo / rifle, hold to fire) | Left mouse |
+| Switch weapon: progressive knife ↔ rifle | Right mouse |
+| Jump | Space |
+| Dash (brief invulnerability) | Shift |
+| Block (hold) | E |
+| Reload (rifle) | R |
+| Plug in / eject power cable | F (near a pylon) |
+| Berserk (when the rage meter is full) | Q |
 | Restart after win / loss | Enter |
 
 All of these can be rebound in **Project > Project Settings > Input Map**.
@@ -45,11 +45,15 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
   - *Volley*: slow homing orbs. Block them or dodge through them.
 - **Power cable**: you start plugged into a pylon (the lamp turns green). While
   plugged in, the battery recharges. If you eject the cable, walk more than 45 m
-  from the pylon, or the slam cuts it, a **60 s internal battery countdown**
-  starts. At zero you lose. Walk to any pylon and press **E** to plug back in.
-- **Sync meter**: fills when you deal or take damage. When it is full, press
-  **V** for 12 s of berserk mode: double damage, faster movement and attacks,
-  and the battery stops draining.
+  from the pylon, or the slam cuts it, a **5-minute internal battery countdown**
+  starts. At zero you lose. Walk to any pylon and press **F** to plug back in.
+- **Rage meter** (red bar): fills when you deal damage (+1 per 10) or take
+  damage (+1 per 2). When it is full, press **Q**: the Eva screams for 2 s
+  (it can't act but can't be hurt), then goes berserk for 10 s: +50% damage,
+  +50% movement and attack speed, a red glow, and the battery stops draining.
+  Q does nothing (the panel shakes) while the meter is not full.
+- **Weapons**: right mouse switches between the progressive knife (left-click
+  combo: slash, slash, heavy finisher) and the rifle (hold left mouse to fire).
 - **Rifle**: 8 rounds per magazine, 32 in reserve, no resupply yet.
 - **Destructible city**: every building can be knocked down by your melee and
   rifle and by the boss's slam, beam and orbs. Buildings darken and shake as they
@@ -57,7 +61,7 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
   take more hits (health = 60 + 2 per metre of height, so 84 to 180). The boss is
   much stronger against buildings (slam 150, beam 200, orb 40), so hiding behind
   one from the beam only works once or twice. Smashing buildings does **not**
-  fill the sync meter.
+  fill the rage meter.
 
 Every number above is an exported variable. Select the Player or Boss node and
 change it in the Inspector, no code needed.
@@ -73,7 +77,7 @@ scenes/
   arena/power_pylon.tscn  power socket
 scripts/
   main.gd                 connects everything, win/lose/restart
-  player/player.gd        movement, camera, combat, power, sync, berserk
+  player/player.gd        movement, camera, combat, power, rage, berserk
   boss/boss.gd            AI, attacks, barrier, core
   boss/boss_projectile.gd homing orb
   arena/arena.gd          generates ground, walls and buildings at runtime

@@ -1,20 +1,27 @@
 class_name Player
 extends CharacterBody3D
 ## The player's giant bio-mech.
-## Handles: third-person camera, movement, dodge, block, light/heavy melee,
-## rifle with limited ammo, the power cable / internal battery, the sync meter
-## and berserk mode. All tuning values are exported so they can be changed in
-## the Inspector without touching code.
+## Handles: third-person camera, movement, jump, dash, block, two weapon modes
+## (progressive knife melee combo / rifle with limited ammo), the power cable /
+## internal battery, the rage meter and berserk mode. All tuning values are
+## exported so they can be changed in the Inspector without touching code.
+##
+## Controls: LMB attack (current weapon), RMB switch knife/rifle, Space jump,
+## Shift dash, E block (hold), Q berserk (rage full), F cable, R reload.
 
 signal health_changed(current: float, maximum: float)
 signal sync_changed(current: float, maximum: float, berserk_ready: bool)
 signal ammo_changed(in_mag: int, reserve: int, reloading: bool)
 signal power_changed(plugged: bool, battery: float, battery_max: float)
 signal berserk_changed(active: bool)
+## Q pressed while the rage meter is not full.
+signal berserk_denied
+signal weapon_mode_changed(mode_name: String)
 signal status_message(text: String)
 signal died(reason: String)
 
-enum State { FREE, ATTACK, DODGE, DEAD }
+enum State { FREE, ATTACK, DODGE, SCREAM, DEAD }
+enum WeaponMode { KNIFE, RIFLE }
 
 ## Timings (seconds) and forward lunge speed for each melee attack.
 const ATTACKS := {
@@ -32,15 +39,20 @@ const ATTACKS := {
 @export var dodge_speed := 42.0
 @export var dodge_time := 0.25
 @export var dodge_cooldown := 0.6
+## Upward speed when jumping. With gravity 40 this is about 4 m high, 0.9 s.
+@export var jump_velocity := 18.0
 
 @export_group("Block")
 ## Damage multiplier when a hit lands on your raised guard (0.2 = 80% blocked).
 @export var block_damage_mult := 0.2
 @export var block_move_mult := 0.4
 
-@export_group("Melee")
+@export_group("Melee (progressive knife)")
 @export var light_damage := 10.0
 @export var heavy_damage := 30.0
+## Seconds after a knife swing in which the next click continues the combo
+## (slash, slash, heavy finisher).
+@export var combo_window := 0.5
 
 @export_group("Rifle")
 @export var rifle_damage := 12.0
@@ -53,8 +65,8 @@ const ATTACKS := {
 @export var bullet_speed := 250.0
 
 @export_group("Power")
-## Seconds of internal battery when the cable is unplugged.
-@export var battery_max := 60.0
+## Seconds of internal battery when the cable is unplugged (5 minutes).
+@export var battery_max := 300.0
 ## Battery seconds recovered per second while plugged in.
 @export var battery_recharge_rate := 10.0
 ## Moving further than this from the pylon pulls the cable out.
@@ -62,13 +74,20 @@ const ATTACKS := {
 ## How close you must be to a pylon to plug in.
 @export var pylon_reach := 10.0
 
-@export_group("Sync & Berserk")
+@export_group("Rage & Berserk")
+## The rage meter (code still calls it "sync"). Fills as you deal and take
+## damage; when full, Q screams and then starts berserk.
 @export var sync_max := 100.0
-@export var sync_per_damage_dealt := 0.5
-@export var sync_per_damage_taken := 0.8
-@export var berserk_duration := 12.0
-@export var berserk_damage_mult := 2.0
-@export var berserk_speed_mult := 1.35
+## Rage per point of damage dealt (+1 per 10 damage).
+@export var sync_per_damage_dealt := 0.1
+## Rage per point of damage taken (+1 per 2 damage).
+@export var sync_per_damage_taken := 0.5
+@export var berserk_duration := 10.0
+@export var berserk_damage_mult := 1.5
+@export var berserk_speed_mult := 1.5
+## Length of the scream before berserk starts. You cannot act, but cannot be
+## hurt either, while screaming.
+@export var scream_time := 2.0
 
 @export_group("Camera")
 @export var mouse_sensitivity := 0.003
@@ -83,7 +102,7 @@ const ATTACKS := {
 @export var animation_names := {
 	"idle": "idle", "run": "sprint", "walk": "walk", "dodge": "", "block": "block",
 	"attack_light": "punch", "attack_heavy": "punch",
-	"fire": "fire", "hit": "hit", "death": "",
+	"fire": "fire", "hit": "hit", "death": "", "jump": "jump", "scream": "scream",
 }
 ## How long the hit flinch plays (seconds).
 @export var hit_anim_time := 1.2
@@ -102,6 +121,15 @@ var state := State.FREE
 var is_blocking := false
 var berserk_time := 0.0
 var plugged_pylon: PowerPylon = null
+var weapon_mode := WeaponMode.RIFLE
+var is_jumping := false
+
+var _air_time := 0.0
+var _combo_step := 0
+var _combo_timer := 0.0
+var _scream_timer := 0.0
+var _knife: Node3D
+var _berserk_overlay: StandardMaterial3D
 
 var _dodge_timer := 0.0
 var _dodge_cooldown_timer := 0.0
@@ -156,6 +184,13 @@ func _ready() -> void:
 
 	_anim = AnimHelper.find_animation_player(model)
 	_mount_rifle()
+	_build_knife()
+	_berserk_overlay = StandardMaterial3D.new()
+	_berserk_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_berserk_overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_berserk_overlay.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_berserk_overlay.albedo_color = Color(1.0, 0.08, 0.02, 0.35)
+	_set_weapon_mode(WeaponMode.RIFLE, false)
 	_muzzle_flash = OmniLight3D.new()
 	_muzzle_flash.light_color = Color(1.0, 0.75, 0.35)
 	_muzzle_flash.light_energy = 8.0
@@ -174,6 +209,7 @@ func emit_all_stats() -> void:
 	ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
 	power_changed.emit(plugged_pylon != null, battery, battery_max)
 	berserk_changed.emit(false)
+	weapon_mode_changed.emit(_weapon_mode_name())
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -225,6 +261,8 @@ func _update_movement(delta: float) -> void:
 	match state:
 		State.DODGE:
 			horizontal = _dodge_dir * dodge_speed
+		State.SCREAM:
+			horizontal = Vector3.ZERO
 		State.ATTACK:
 			var a: Dictionary = ATTACKS[_attack_name]
 			var windup: float = a["windup"]
@@ -250,6 +288,10 @@ func _update_movement(delta: float) -> void:
 		velocity.y = -1.0
 	velocity.y -= gravity * delta
 	move_and_slide()
+	if is_jumping:
+		_air_time += delta
+		if _air_time > 0.15 and is_on_floor():
+			is_jumping = false
 
 
 func apply_knockback(impulse: Vector3) -> void:
@@ -260,20 +302,24 @@ func apply_knockback(impulse: Vector3) -> void:
 # --------------------------------------------------------------- actions ---
 
 func _handle_actions() -> void:
-	is_blocking = state == State.FREE and Input.is_action_pressed("block")
+	is_blocking = state == State.FREE and not is_jumping and Input.is_action_pressed("block")
 
 	var can_cancel := state == State.FREE or (state == State.ATTACK and _in_recovery())
 	if Input.is_action_just_pressed("dodge") and can_cancel and _dodge_cooldown_timer <= 0.0:
 		_start_dodge()
 	elif state == State.FREE:
-		if Input.is_action_just_pressed("light_attack"):
-			_start_attack("light")
-		elif Input.is_action_just_pressed("heavy_attack"):
-			_start_attack("heavy")
-		elif Input.is_action_pressed("fire") and not is_blocking:
+		if Input.is_action_just_pressed("jump") and is_on_floor() and not is_jumping and not is_blocking:
+			_start_jump()
+		elif Input.is_action_just_pressed("switch_weapon"):
+			_set_weapon_mode(WeaponMode.RIFLE if weapon_mode == WeaponMode.KNIFE else WeaponMode.KNIFE)
+		elif weapon_mode == WeaponMode.KNIFE and Input.is_action_just_pressed("attack"):
+			_start_combo_attack()
+		elif weapon_mode == WeaponMode.RIFLE and Input.is_action_pressed("attack") and not is_blocking:
 			_try_fire()
+	elif state == State.ATTACK and _in_recovery() and Input.is_action_just_pressed("attack"):
+		_start_combo_attack()  # chain the next knife swing
 
-	if Input.is_action_just_pressed("reload"):
+	if Input.is_action_just_pressed("reload") and weapon_mode == WeaponMode.RIFLE:
 		_start_reload()
 	if Input.is_action_just_pressed("interact"):
 		_toggle_cable()
@@ -284,6 +330,13 @@ func _handle_actions() -> void:
 func _update_timers(delta: float) -> void:
 	_dodge_cooldown_timer = maxf(0.0, _dodge_cooldown_timer - delta)
 	_fire_timer = maxf(0.0, _fire_timer - delta)
+	_combo_timer = maxf(0.0, _combo_timer - delta)
+
+	if state == State.SCREAM:
+		_scream_timer -= delta
+		if _scream_timer <= 0.0:
+			state = State.FREE
+			_start_berserk()
 
 	if _reload_timer > 0.0:
 		_reload_timer -= delta
@@ -308,6 +361,7 @@ func _update_timers(delta: float) -> void:
 		if _attack_timer >= windup + active + recovery:
 			state = State.FREE
 			slash_fx.visible = false
+			_combo_timer = combo_window
 
 
 func _in_recovery() -> bool:
@@ -326,6 +380,84 @@ func _start_dodge() -> void:
 	state = State.DODGE
 	slash_fx.visible = false
 	AnimHelper.play(_anim, animation_names, "dodge", 0.05)
+
+
+## Knife combo: slash, slash, heavy finisher. Clicking again within
+## combo_window (or during a swing's recovery) continues the chain.
+func _start_combo_attack() -> void:
+	var chaining := state == State.ATTACK or _combo_timer > 0.0
+	_combo_step = (_combo_step + 1) % 3 if chaining else 0
+	_combo_timer = 0.0
+	_start_attack("heavy" if _combo_step == 2 else "light")
+
+
+func _start_jump() -> void:
+	velocity.y = jump_velocity
+	is_jumping = true
+	_air_time = 0.0
+	# Fit the jump clip to the time in the air.
+	var air := 2.0 * jump_velocity / maxf(gravity, 0.1)
+	AnimHelper.play(_anim, animation_names, "jump", 0.08, air)
+
+
+func _weapon_mode_name() -> String:
+	return "KNIFE" if weapon_mode == WeaponMode.KNIFE else "RIFLE"
+
+
+func _set_weapon_mode(mode: WeaponMode, announce := true) -> void:
+	weapon_mode = mode
+	rifle.visible = mode == WeaponMode.RIFLE
+	if _knife:
+		_knife.visible = mode == WeaponMode.KNIFE
+	if mode == WeaponMode.KNIFE:
+		_reload_timer = 0.0  # switching away cancels a reload
+		ammo_changed.emit(ammo_in_mag, ammo_reserve, false)
+	weapon_mode_changed.emit(_weapon_mode_name())
+	if announce:
+		status_message.emit("Progressive knife" if mode == WeaponMode.KNIFE else "Rifle")
+
+
+## Builds a simple progressive knife (no model supplied): a dark grip and a
+## long blade with a glowing orange edge. It sits in the right hand like the
+## rifle and is shown only in knife mode.
+func _build_knife() -> void:
+	_knife = Node3D.new()
+	_knife.name = "ProgressiveKnife"
+	var grip_mat := StandardMaterial3D.new()
+	grip_mat.albedo_color = Color(0.12, 0.12, 0.14)
+	var blade_mat := StandardMaterial3D.new()
+	blade_mat.albedo_color = Color(0.75, 0.77, 0.8)
+	blade_mat.metallic = 0.9
+	blade_mat.roughness = 0.2
+	var edge_mat := StandardMaterial3D.new()
+	edge_mat.albedo_color = Color(1.0, 0.45, 0.1)
+	edge_mat.emission_enabled = true
+	edge_mat.emission = Color(1.0, 0.35, 0.05)
+	edge_mat.emission_energy_multiplier = 3.0
+	var grip := MeshInstance3D.new()
+	var gm := BoxMesh.new()
+	gm.size = Vector3(0.28, 0.32, 0.9)
+	gm.material = grip_mat
+	grip.mesh = gm
+	_knife.add_child(grip)
+	var blade := MeshInstance3D.new()
+	var bm := PrismMesh.new()  # pointed tip
+	bm.size = Vector3(0.45, 2.4, 0.08)
+	bm.material = blade_mat
+	blade.mesh = bm
+	blade.rotation.x = -PI / 2.0  # tip forward (-Z)
+	blade.position = Vector3(0.0, 0.0, -1.65)
+	_knife.add_child(blade)
+	var edge := MeshInstance3D.new()
+	var em := BoxMesh.new()
+	em.size = Vector3(0.06, 0.1, 2.0)
+	em.material = edge_mat
+	edge.mesh = em
+	edge.position = Vector3(0.2, 0.0, -1.45)
+	_knife.add_child(edge)
+	# Same hand and grip as the rifle, so it follows every animation.
+	rifle.get_parent().add_child(_knife)
+	_knife.transform = rifle.transform
 
 
 func _start_attack(attack_name: String) -> void:
@@ -572,19 +704,42 @@ func _gain_sync(amount: float) -> void:
 	var full := sync_value >= sync_max
 	sync_changed.emit(sync_value, sync_max, full)
 	if full and not was_full:
-		status_message.emit("SYNC MAXIMUM - press V to go berserk")
+		status_message.emit("RAGE FULL - press Q to go berserk")
 
 
+## Q: only works when the rage meter is full. Plays the scream (you can't act
+## but can't be hurt), then berserk starts.
 func _try_berserk() -> void:
-	if berserk_time > 0.0:
+	if berserk_time > 0.0 or state == State.SCREAM:
 		return
 	if sync_value < sync_max:
-		status_message.emit("Sync not high enough")
+		berserk_denied.emit()
 		return
+	if state != State.FREE or is_jumping:
+		return  # wait until you're on your feet and not mid-swing
+	state = State.SCREAM
+	_scream_timer = scream_time
+	is_blocking = false
+	slash_fx.visible = false
+	_action_anim_timer = 0.0
+	AnimHelper.play(_anim, animation_names, "scream", 0.1, scream_time)
+	status_message.emit("RAAAGH!")
+
+
+func _start_berserk() -> void:
 	berserk_time = berserk_duration
 	berserk_light.visible = true
+	_set_berserk_glow(true)
 	berserk_changed.emit(true)
 	status_message.emit("BERSERK")
+
+
+## Red glow over the whole Eva while berserk (an additive overlay material).
+func _set_berserk_glow(on: bool) -> void:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		if mi.get_parent() == _knife or mi.get_parent() == rifle:
+			continue
+		(mi as MeshInstance3D).material_overlay = _berserk_overlay if on else null
 
 
 func _update_berserk(delta: float) -> void:
@@ -597,6 +752,7 @@ func _update_berserk(delta: float) -> void:
 		berserk_time = 0.0
 		sync_value = 0.0
 		berserk_light.visible = false
+		_set_berserk_glow(false)
 		berserk_changed.emit(false)
 		status_message.emit("Berserk ended")
 
@@ -612,7 +768,7 @@ func _speed_mult() -> float:
 # ---------------------------------------------------------------- damage ---
 
 func is_invulnerable() -> bool:
-	return state == State.DODGE or state == State.DEAD
+	return state == State.DODGE or state == State.SCREAM or state == State.DEAD
 
 
 ## Returns the damage actually taken (0 if dodged).
@@ -654,7 +810,7 @@ func _die(reason: String) -> void:
 
 
 func _update_animation() -> void:
-	if state != State.FREE:
+	if state != State.FREE or is_jumping:
 		return
 	if is_blocking:
 		_action_anim_timer = 0.0

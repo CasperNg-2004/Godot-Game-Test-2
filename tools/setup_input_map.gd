@@ -8,29 +8,37 @@ const KEY_ACTIONS := {
 	"move_back": KEY_S,
 	"move_left": KEY_A,
 	"move_right": KEY_D,
-	"dodge": KEY_SPACE,
-	"block": KEY_SHIFT,
-	"fire": KEY_F,
+	"jump": KEY_SPACE,
+	"dodge": KEY_SHIFT,  # dash
+	"block": KEY_E,
 	"reload": KEY_R,
-	"interact": KEY_E,
-	"berserk": KEY_V,
+	"interact": KEY_F,  # power cable
+	"berserk": KEY_Q,
 	"restart": KEY_ENTER,
 	"release_mouse": KEY_ESCAPE,
 }
 
 const MOUSE_ACTIONS := {
-	"light_attack": MOUSE_BUTTON_LEFT,
-	"heavy_attack": MOUSE_BUTTON_RIGHT,
+	"attack": MOUSE_BUTTON_LEFT,
+	"switch_weapon": MOUSE_BUTTON_RIGHT,
 }
+
+## Old actions replaced by the ones above.
+const REMOVED := ["fire", "light_attack", "heavy_attack"]
 
 
 func _init() -> void:
+	for action: String in REMOVED:
+		if ProjectSettings.has_setting("input/" + action):
+			ProjectSettings.clear("input/" + action)
 	for action: String in KEY_ACTIONS:
 		var ev := InputEventKey.new()
+		ev.device = -1  # all devices
 		ev.physical_keycode = KEY_ACTIONS[action]
 		ProjectSettings.set_setting("input/" + action, {"deadzone": 0.2, "events": [ev]})
 	for action: String in MOUSE_ACTIONS:
 		var ev := InputEventMouseButton.new()
+		ev.device = -1
 		ev.button_index = MOUSE_ACTIONS[action]
 		ProjectSettings.set_setting("input/" + action, {"deadzone": 0.2, "events": [ev]})
 	var err := ProjectSettings.save()

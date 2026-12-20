@@ -4,8 +4,8 @@ extends CanvasLayer
 ## Layout:
 ##   top-left     power status + battery countdown
 ##   top-centre   boss health and barrier bars
-##   bottom-left  mech health, sync meter, berserk state
-##   bottom-right rifle ammo
+##   bottom-left  mech health, rage meter, berserk state
+##   bottom-right weapon mode (knife / rifle) and rifle ammo
 ##   centre       crosshair and status messages
 
 const ORANGE := Color(1.0, 0.55, 0.1)
@@ -22,6 +22,12 @@ var _sync_bar: ProgressBar
 var _sync_label: Label
 var _berserk_label: Label
 var _ammo_label: Label
+var _weapon_label: Label
+var _mech_box: Control
+var _rage_ready := false
+var _berserk_active := false
+var _flash_time := 0.0
+var _shake_tween: Tween
 var _message: Label
 var _end_panel: PanelContainer
 var _end_title: Label
@@ -50,15 +56,16 @@ func _ready() -> void:
 
 	# --- player (bottom-left)
 	var mech := _box(root, Control.PRESET_BOTTOM_LEFT, Vector2(24, -170), 360)
+	_mech_box = mech
 	_label(mech, "ARMOR", 14, Color.WHITE)
 	_player_health = _bar(mech, GREEN, 18)
-	_sync_label = _label(mech, "SYNC 0%", 14, Color(0.6, 0.8, 1.0))
-	_sync_bar = _bar(mech, Color(0.45, 0.7, 1.0), 12)
+	_sync_label = _label(mech, "RAGE 0%", 14, Color(1.0, 0.45, 0.4))
+	_sync_bar = _bar(mech, RED, 12)
 	_berserk_label = _label(mech, "", 20, RED)
 
 	# --- ammo (bottom-right)
 	var ammo := _box(root, Control.PRESET_BOTTOM_RIGHT, Vector2(-240, -110), 220)
-	_label(ammo, "RIFLE", 14, Color.WHITE)
+	_weapon_label = _label(ammo, "RIFLE", 14, Color.WHITE)
 	_ammo_label = _label(ammo, "8 / 32", 36, Color.WHITE)
 
 	# --- crosshair + messages (centre)
@@ -71,7 +78,7 @@ func _ready() -> void:
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# --- controls hint (bottom-centre)
-	var hint := _label(root, "WASD move | Mouse look | LMB light | RMB heavy | Shift block | Space dodge | F fire | R reload | E cable | V berserk | Esc free mouse", 13, Color(1, 1, 1, 0.55))
+	var hint := _label(root, "WASD move | Mouse look | LMB attack | RMB knife/rifle | Space jump | Shift dash | E block | Q berserk | R reload | F cable | Esc free mouse", 13, Color(1, 1, 1, 0.55))
 	_place(hint, Control.PRESET_CENTER_BOTTOM, Rect2(-760, -34, 1520, 24))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -106,13 +113,45 @@ func set_player_health(current: float, maximum: float) -> void:
 func set_sync(current: float, maximum: float, berserk_ready: bool) -> void:
 	_sync_bar.max_value = maximum
 	_sync_bar.value = current
-	_sync_label.text = "SYNC %d%%" % roundi(current / maximum * 100.0)
-	if berserk_ready:
-		_berserk_label.text = "BERSERK READY [V]"
+	_sync_label.text = "RAGE %d%%" % roundi(current / maximum * 100.0)
+	_rage_ready = berserk_ready and not _berserk_active
+	if _rage_ready:
+		_berserk_label.text = "RAGE FULL - PRESS Q"
+	elif not _berserk_active:
+		_berserk_label.text = ""
+		_berserk_label.modulate.a = 1.0
 
 
 func set_berserk(active: bool) -> void:
-	_berserk_label.text = "BERSERK ACTIVE" if active else ""
+	_berserk_active = active
+	_rage_ready = false
+	_berserk_label.text = "BERSERK" if active else ""
+	_berserk_label.modulate.a = 1.0
+
+
+## Q pressed with the rage meter not full: a short shake of the player panel.
+func deny_berserk() -> void:
+	if _shake_tween:
+		_shake_tween.kill()
+	var x := 24.0  # the panel's resting x (see _ready)
+	_mech_box.position.x = x
+	_shake_tween = create_tween()
+	for dx: float in [10.0, -10.0, 6.0, -6.0, 0.0]:
+		_shake_tween.tween_property(_mech_box, "position:x", x + dx, 0.04)
+
+
+func set_weapon_mode(mode_name: String) -> void:
+	_weapon_label.text = mode_name
+	# The knife has no ammo.
+	_ammo_label.visible = mode_name == "RIFLE"
+
+
+func _process(delta: float) -> void:
+	# "RAGE FULL" flashes; "BERSERK" pulses.
+	if _rage_ready or _berserk_active:
+		_flash_time += delta
+		var speed := 6.0 if _rage_ready else 3.0
+		_berserk_label.modulate.a = 0.45 + 0.55 * absf(sin(_flash_time * speed))
 
 
 func set_ammo(in_mag: int, reserve: int, reloading: bool) -> void:
