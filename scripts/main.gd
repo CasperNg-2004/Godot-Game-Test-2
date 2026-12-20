@@ -7,7 +7,7 @@ extends Node3D
 
 var _game_over := false
 
-## Background music. Its volume is set on the "Music" bus (40%).
+## Background music. Its volume is set on the "Music" bus (20%).
 const BGM_PATH := "res://assets/audio/bgm_battle.ogg"
 
 
