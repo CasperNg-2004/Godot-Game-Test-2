@@ -14,7 +14,8 @@ const FPS := 30.0
 ## Output clip name -> [source FBX, loops?, optional start s, optional end s]
 ## Start/end cut a piece out of the source clip (e.g. hold a block pose).
 const EVA_CLIPS := {
-	"walk": ["res://assets/animations/Walking.fbx", true],
+	# Supplied 20 Dec (was Walking.fbx in the project root); in place, mixamorig1_ rig.
+	"walk": ["res://assets/animations/eva_walking.fbx", true],
 	"sprint": ["res://assets/animations/Two Cycle Sprint.fbx", true],
 	"punch": ["res://assets/animations/Punching.fbx", false],
 	"idle": ["res://assets/animations/Idle.fbx", true],

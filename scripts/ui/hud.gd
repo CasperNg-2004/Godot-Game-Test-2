@@ -5,7 +5,7 @@ extends CanvasLayer
 ##   top-left     power status + battery countdown
 ##   top-centre   boss health and barrier bars
 ##   bottom-left  mech health, rage meter, berserk state
-##   bottom-right weapon mode (knife / rifle) and rifle ammo
+##   bottom-right weapon mode (fist / rifle) and rifle ammo
 ##   centre       crosshair and status messages
 
 const ORANGE := Color(1.0, 0.55, 0.1)
@@ -78,7 +78,7 @@ func _ready() -> void:
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# --- controls hint (bottom-centre)
-	var hint := _label(root, "WASD move | Mouse look | LMB attack | RMB knife/rifle | Space jump | Shift dash | E block | Q berserk | R reload | F cable | Esc free mouse", 13, Color(1, 1, 1, 0.55))
+	var hint := _label(root, "WASD move | Mouse look | LMB attack | RMB fist/rifle | Space jump | Shift sprint | E block / AT Field | Q berserk | F cable | Esc free mouse", 13, Color(1, 1, 1, 0.55))
 	_place(hint, Control.PRESET_CENTER_BOTTOM, Rect2(-760, -34, 1520, 24))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -135,27 +135,31 @@ func deny_berserk() -> void:
 		_shake_tween.kill()
 	var x := 24.0  # the panel's resting x (see _ready)
 	_mech_box.position.x = x
-	_shake_tween = create_tween()
+	_shake_tween = create_tween().set_ignore_time_scale(true)
 	for dx: float in [10.0, -10.0, 6.0, -6.0, 0.0]:
 		_shake_tween.tween_property(_mech_box, "position:x", x + dx, 0.04)
 
 
 func set_weapon_mode(mode_name: String) -> void:
 	_weapon_label.text = mode_name
-	# The knife has no ammo.
+	# Fists have no ammo.
 	_ammo_label.visible = mode_name == "RIFLE"
 
 
 func _process(delta: float) -> void:
 	# "RAGE FULL" flashes; "BERSERK" pulses.
 	if _rage_ready or _berserk_active:
-		_flash_time += delta
+		# Real time, so hit-stop freezes don't pause the HUD.
+		_flash_time += delta / maxf(Engine.time_scale, 0.001)
 		var speed := 6.0 if _rage_ready else 3.0
 		_berserk_label.modulate.a = 0.45 + 0.55 * absf(sin(_flash_time * speed))
 
 
 func set_ammo(in_mag: int, reserve: int, reloading: bool) -> void:
-	_ammo_label.text = "RELOADING" if reloading else "%d / %d" % [in_mag, reserve]
+	if in_mag < 0:
+		_ammo_label.text = "∞"  # unlimited ammo
+	else:
+		_ammo_label.text = "RELOADING" if reloading else "%d / %d" % [in_mag, reserve]
 
 
 func set_power(plugged: bool, battery: float, battery_max: float) -> void:
@@ -189,7 +193,7 @@ func show_message(text: String) -> void:
 	_message.modulate.a = 1.0
 	if _message_tween:
 		_message_tween.kill()
-	_message_tween = create_tween()
+	_message_tween = create_tween().set_ignore_time_scale(true)
 	_message_tween.tween_interval(1.8)
 	_message_tween.tween_property(_message, "modulate:a", 0.0, 0.6)
 

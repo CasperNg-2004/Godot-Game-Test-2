@@ -77,6 +77,31 @@ const EXPLOSION_SFX_FROM := 0.78
 @export var beam_building_damage := 200.0
 @export var projectile_building_damage := 40.0
 
+@export_group("Attack tells")
+## Extra wind-up before the punch clip starts: Sachiel's hands glow first.
+## Punch warning total = punch_windup + punch_hit_time.
+@export var punch_windup := 0.35
+## Colour of the warning glow on the body, hands and beam charge.
+@export var tell_color := Color(1.0, 0.3, 0.05)
+## Strongest body glow (0-1) just before an attack lands.
+@export var tell_glow_max := 0.55
+## Beam aim line thickness (metres).
+@export var beam_aim_width := 0.15
+
+@export_group("Hit reactions")
+## Sachiel leans back when your knife lands (radians).
+@export var flinch_lean := 0.05
+@export var flinch_lean_heavy := 0.12
+## While walking, a hit makes it stop for this long.
+@export var flinch_time := 0.25
+## A knife finisher (3rd combo hit) during a wind-up interrupts the attack,
+## but only while the barrier is down. Stagger length after that:
+@export var finisher_stagger_time := 0.6
+## Stagger after the player perfect-blocks its punch or stomp.
+@export var parry_stagger_time := 1.2
+## Perfect blocks only stagger it when the player is this close.
+@export var parry_stagger_range := 18.0
+
 @export_group("Enrage")
 @export_range(0.0, 1.0) var enrage_threshold := 0.5
 @export var enrage_speed_mult := 1.35
@@ -110,6 +135,19 @@ var _ring_mesh := CylinderMesh.new()
 var _line_mesh := BoxMesh.new()
 var _telegraph: MeshInstance3D
 var _stomp_started := false
+var _punch_started := false
+var _flinch_timer := 0.0
+var _lean_tween: Tween
+var _pending_stagger := false
+var _tell_overlay := StandardMaterial3D.new()
+var _tell_on := false
+var _fill_material := StandardMaterial3D.new()
+var _telegraph_fill: MeshInstance3D
+var _charge_material := StandardMaterial3D.new()
+var _beam_charge: MeshInstance3D
+var _hand_glows: Array[MeshInstance3D] = []
+var _hand_bones: Array[int] = []
+var _skeleton: Skeleton3D
 
 @onready var model: Node3D = $Model
 @onready var barrier_mesh: MeshInstance3D = $Barrier
@@ -152,6 +190,7 @@ func _ready() -> void:
 	_telegraph.top_level = true
 	_telegraph.visible = false
 	add_child(_telegraph)
+	_build_tells()
 
 
 func emit_all_stats() -> void:
@@ -177,7 +216,11 @@ func _physics_process(delta: float) -> void:
 	match state:
 		State.CHASE:
 			_face(to_player, delta)
-			if dist > preferred_distance:
+			if _flinch_timer > 0.0:
+				# Knocked off its stride by a hit: stand for a moment.
+				_flinch_timer -= delta
+				AnimHelper.play(_anim, animation_names, "idle", 0.05)
+			elif dist > preferred_distance:
 				var step := to_player.normalized() * move_speed * rate
 				velocity.x = step.x
 				velocity.z = step.z
@@ -239,47 +282,84 @@ func _choose_attack(dist: float) -> void:
 		"beam":
 			_timer = beam_telegraph
 			_beam_dir = _aim_at_player()
-			_line_mesh.size = Vector3(0.4, 0.4, beam_length)
+			_line_mesh.size = Vector3(beam_aim_width, beam_aim_width, beam_length)
 			_telegraph.mesh = _line_mesh
 			_telegraph.visible = true
 		"volley":
 			_timer = 0.6
 			_telegraph.visible = false
 		"punch":
-			# No ground marker: the wind-up of the clip is the warning.
-			_timer = punch_hit_time
+			# No ground marker: glowing hands, then the clip's own wind-up.
+			_timer = punch_windup + punch_hit_time
 			_telegraph.visible = false
-	if _attack == "punch":
-		AnimHelper.play(_anim, animation_names, "punch")
-	else:
-		# Stand still (idle) for the whole attack: wind-up, attack and recovery.
-		AnimHelper.play(_anim, animation_names, "idle")
+			_punch_started = false
+	# Stand still (idle) for the wind-up; the punch / stomp clips start later
+	# in _update_telegraph so their blow lands when the wind-up ends.
+	AnimHelper.play(_anim, animation_names, "idle")
+	_set_tell(true)
 
 
 func _update_telegraph(to_player: Vector3, delta: float) -> void:
+	var rate := enrage_speed_mult if _enraged else 1.0
+	var total := _telegraph_total()
+	# 0 when the wind-up starts, 1 when the attack lands.
+	var progress := clampf(1.0 - _timer / maxf(total, 0.01), 0.0, 1.0)
+	var t := Time.get_ticks_msec() / 1000.0
+	# Body glow builds up and pulses faster as the blow gets close.
+	_tell_overlay.albedo_color.a = tell_glow_max * progress * (0.65 + 0.35 * absf(sin(t * (6.0 + 14.0 * progress))))
 	match _attack:
 		"slam":
-			var pulse := 0.25 + 0.2 * absf(sin(_timer * 12.0))
-			_telegraph_material.albedo_color.a = pulse
+			# Ring gets brighter and flashes faster; the inner disc grows to
+			# the edge exactly when the shockwave hits.
+			_telegraph_material.albedo_color = Color(1.0, 0.1, 0.05, 0.25 + 0.45 * progress * absf(sin(t * (8.0 + 22.0 * progress))))
+			_telegraph_fill.visible = true
+			_telegraph_fill.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(slam_radius * progress, 1.0, slam_radius * progress)), global_position + Vector3(0.0, 0.25, 0.0))
 			# Start the Stomping clip so its foot lands as the wind-up ends.
 			if not _stomp_started and _timer <= stomp_impact_time:
 				_stomp_started = true
-				var rate := enrage_speed_mult if _enraged else 1.0
 				AnimHelper.play(_anim, animation_names, "stomp", 0.1, stomp_clip_length / rate)
 		"beam":
 			# Track the player for most of the wind-up, then lock the aim.
-			if _timer > beam_telegraph * 0.3:
+			var locked := _timer <= beam_telegraph * 0.3
+			if not locked:
 				_face(to_player, delta)
 				_beam_dir = _aim_at_player()
 			var from := beam_origin.global_position
 			_place_line(_telegraph, from, from + _beam_dir * beam_length)
-			_telegraph_material.albedo_color.a = 0.5
+			if locked:
+				# Locked: the line turns white-hot and flickers - dodge now.
+				_telegraph_material.albedo_color = Color(1.0, 0.9, 0.8, 0.6 + 0.4 * absf(sin(t * 40.0)))
+			else:
+				_telegraph_material.albedo_color = Color(1.0, 0.15, 0.1, 0.55)
+			# Charge orb at the mouth grows until it fires.
+			_beam_charge.visible = true
+			_beam_charge.scale = Vector3.ONE * (0.3 + 2.2 * progress)
+			_charge_material.albedo_color.a = 0.5 + 0.5 * progress
 		"punch":
 			_face(to_player, delta)
+			for g in _hand_glows:
+				g.visible = true
+				g.scale = Vector3.ONE * (0.5 + 1.0 * progress)
+			if not _punch_started and _timer <= punch_hit_time:
+				_punch_started = true
+				AnimHelper.play(_anim, animation_names, "punch", 0.1, punch_clip_length / rate)
+
+
+func _telegraph_total() -> float:
+	match _attack:
+		"slam":
+			return slam_telegraph
+		"beam":
+			return beam_telegraph
+		"punch":
+			return punch_windup + punch_hit_time
+	return 0.6
 
 
 func _execute_attack() -> void:
 	_telegraph.visible = false
+	_set_tell(false)
+	_pending_stagger = false
 	match _attack:
 		"slam":
 			_do_slam()
@@ -296,6 +376,10 @@ func _execute_attack() -> void:
 			state = State.ATTACK
 			_volley_left = volley_count
 			_volley_timer = 0.0
+	# The player perfect-blocked this blow (set by parried()).
+	if _pending_stagger:
+		_pending_stagger = false
+		_stagger(parry_stagger_time, 0.25)
 
 
 func _enter_recover(seconds: float) -> void:
@@ -318,7 +402,7 @@ func _do_slam() -> void:
 	var offset := player.global_position - global_position
 	var flat := Vector3(offset.x, 0.0, offset.z)
 	if flat.length() <= slam_radius and offset.y < 6.0:
-		var dealt := player.take_damage(slam_damage, global_position)
+		var dealt := player.take_damage(slam_damage, global_position, self)
 		if dealt > 0.0:
 			player.unplug("Cable severed by the shockwave!")
 			player.apply_knockback(flat.normalized() * 30.0 + Vector3.UP * 8.0)
@@ -331,7 +415,7 @@ func _do_punch() -> void:
 	forward.y = 0.0
 	# Only hits a player in front of the boss and still in reach.
 	if flat.length() <= punch_range + 1.0 and offset.y < 6.0 and forward.normalized().dot(flat.normalized()) > 0.3:
-		var dealt := player.take_damage(punch_damage, global_position)
+		var dealt := player.take_damage(punch_damage, global_position, self)
 		if dealt > 0.0:
 			player.apply_knockback(flat.normalized() * punch_knockback + Vector3.UP * 4.0)
 
@@ -354,7 +438,7 @@ func _do_beam() -> void:
 	var target := player.global_position + Vector3(0.0, 4.5, 0.0)
 	var closest := Geometry3D.get_closest_point_to_segment(target, from, to)
 	if closest.distance_to(target) <= beam_width + 1.6:
-		player.take_damage(beam_damage, from)
+		player.take_damage(beam_damage, from, self)
 	_spawn_beam_fx(from, to)
 
 
@@ -491,7 +575,141 @@ func _at_field_hit(source: Node) -> void:
 	var tween := spr.create_tween()
 	tween.tween_property(spr, "scale", Vector3.ONE * 1.4, 0.3).from(Vector3.ONE * 0.6)
 	# Over-bright tint so the pale rings stand out against the orange barrier.
+	spr.modulate = Color(2.2, 1.3, 0.7, 1.0)
+	tween.parallel().tween_property(spr, "modulate:a", 0.0, 0.3)
 	tween.tween_callback(spr.queue_free)
+
+
+## Builds the attack-tell effects: a glow overlay for the body, a growing
+## disc for the stomp, a charge orb for the beam and glows for both hands.
+func _build_tells() -> void:
+	_tell_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_tell_overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_tell_overlay.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_tell_overlay.albedo_color = Color(tell_color, 0.0)
+
+	_fill_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fill_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fill_material.albedo_color = Color(1.0, 0.45, 0.1, 0.35)
+	var disc := CylinderMesh.new()
+	disc.top_radius = 1.0
+	disc.bottom_radius = 1.0
+	disc.height = 0.1
+	disc.material = _fill_material
+	_telegraph_fill = MeshInstance3D.new()
+	_telegraph_fill.mesh = disc
+	_telegraph_fill.top_level = true
+	_telegraph_fill.visible = false
+	_telegraph_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_telegraph_fill)
+
+	_charge_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_charge_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_charge_material.albedo_color = Color(1.0, 0.75, 0.5, 0.5)
+	_beam_charge = _glow_ball(_charge_material, 0.5)
+	beam_origin.add_child(_beam_charge)
+
+	# Hand glows follow the hand bones (updated in _process).
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if not skels.is_empty():
+		_skeleton = skels[0] as Skeleton3D
+		var re := RegEx.create_from_string("(Left|Right)Hand_\\d+$")
+		for i in _skeleton.get_bone_count():
+			if re.search(_skeleton.get_bone_name(i)):
+				_hand_bones.append(i)
+				var mat := StandardMaterial3D.new()
+				mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.albedo_color = Color(tell_color.lightened(0.3), 0.75)
+				var g := _glow_ball(mat, 0.8)
+				g.top_level = true
+				add_child(g)
+				_hand_glows.append(g)
+
+
+func _glow_ball(mat: StandardMaterial3D, radius: float) -> MeshInstance3D:
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.material = mat
+	var ball := MeshInstance3D.new()
+	ball.mesh = mesh
+	ball.visible = false
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var light := OmniLight3D.new()
+	light.light_color = tell_color
+	light.light_energy = 3.0
+	light.omni_range = radius * 10.0
+	ball.add_child(light)
+	return ball
+
+
+func _process(_delta: float) -> void:
+	if _skeleton == null:
+		return
+	for i in _hand_glows.size():
+		if _hand_glows[i].visible:
+			_hand_glows[i].global_position = _skeleton.global_transform * _skeleton.get_bone_global_pose(_hand_bones[i]).origin
+
+
+## Turns the wind-up glow on (body overlay) or off (and hides every tell).
+func _set_tell(on: bool) -> void:
+	if on != _tell_on:
+		_tell_on = on
+		_tell_overlay.albedo_color.a = 0.0
+		for mi in model.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_overlay = _tell_overlay if on else null
+	if not on:
+		_telegraph_fill.visible = false
+		_beam_charge.visible = false
+		for g in _hand_glows:
+			g.visible = false
+
+
+## Called by the player's knife when it lands. Sachiel leans back a little;
+## while walking it also stops for a moment. A finisher during a wind-up
+## interrupts the attack, but only while the barrier is down.
+func flinch(_from: Vector3, heavy: bool) -> void:
+	if state == State.DEAD:
+		return
+	_lean(flinch_lean_heavy if heavy else flinch_lean, 0.08, 0.25)
+	if state == State.CHASE:
+		_flinch_timer = flinch_time
+	elif heavy and state == State.TELEGRAPH and barrier <= 0.0:
+		_stagger(finisher_stagger_time, flinch_lean_heavy)
+		status_message.emit("Attack interrupted!")
+
+
+## Called by the player on a perfect block. Punch and stomp stagger Sachiel
+## once the blow has resolved (see _execute_attack); the beam is only negated.
+func parried(by: Node3D) -> void:
+	if state == State.DEAD or not (_attack == "punch" or _attack == "slam"):
+		return
+	var flat := by.global_position - global_position
+	flat.y = 0.0
+	if flat.length() <= parry_stagger_range:
+		_pending_stagger = true
+
+
+func _stagger(seconds: float, lean: float) -> void:
+	_telegraph.visible = false
+	_set_tell(false)
+	_volley_left = 0
+	_stomp_started = true
+	_punch_started = true
+	state = State.STUNNED
+	_timer = seconds
+	AnimHelper.play(_anim, animation_names, "stunned", 0.1)
+	_lean(lean, 0.1, seconds * 0.8)
+
+
+## Leans the model back by `angle` (radians), then returns upright.
+func _lean(angle: float, out_time: float, back_time: float) -> void:
+	if _lean_tween:
+		_lean_tween.kill()
+	_lean_tween = create_tween()
+	_lean_tween.tween_property(model, "rotation:x", angle, out_time).set_ease(Tween.EASE_OUT)
+	_lean_tween.tween_property(model, "rotation:x", 0.0, back_time).set_ease(Tween.EASE_IN_OUT)
 
 
 func _flash_barrier() -> void:
@@ -533,6 +751,7 @@ func _break_barrier() -> void:
 	barrier_mesh.visible = false
 	_telegraph.visible = false
 	_volley_left = 0
+	_set_tell(false)
 	state = State.STUNNED
 	_timer = stun_time_on_break
 	AnimHelper.play(_anim, animation_names, "stunned")
@@ -557,6 +776,7 @@ func is_barrier_up() -> bool:
 func _die() -> void:
 	state = State.DEAD
 	_telegraph.visible = false
+	_set_tell(false)
 	barrier_mesh.visible = false
 	AnimHelper.play(_anim, animation_names, "death")
 	if not AnimHelper.has(_anim, animation_names, "death"):

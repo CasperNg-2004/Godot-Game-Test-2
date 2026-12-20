@@ -9,7 +9,7 @@ const KEY_ACTIONS := {
 	"move_left": KEY_A,
 	"move_right": KEY_D,
 	"jump": KEY_SPACE,
-	"dodge": KEY_SHIFT,  # dash
+	"sprint": KEY_SHIFT,  # hold to sprint
 	"block": KEY_E,
 	"reload": KEY_R,
 	"interact": KEY_F,  # power cable
@@ -24,7 +24,7 @@ const MOUSE_ACTIONS := {
 }
 
 ## Old actions replaced by the ones above.
-const REMOVED := ["fire", "light_attack", "heavy_attack"]
+const REMOVED := ["fire", "light_attack", "heavy_attack", "dodge"]
 
 
 func _init() -> void:

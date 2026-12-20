@@ -52,7 +52,7 @@ func _on_body_entered(body: Node3D) -> void:
 		var player := body as Player
 		if player.is_invulnerable():
 			return  # dodged through it
-		player.take_damage(damage, global_position)
+		player.take_damage(damage, global_position, self)
 	elif body.has_method("receive_hit"):
 		body.receive_hit(building_damage)
 	queue_free()

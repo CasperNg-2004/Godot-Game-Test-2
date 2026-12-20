@@ -19,12 +19,12 @@ The mouse is captured while playing. Press **Esc** to free it, click to capture 
 | --- | --- |
 | Move | W A S D |
 | Look / aim | Mouse |
-| Attack with current weapon (knife combo / rifle, hold to fire) | Left mouse |
-| Switch weapon: progressive knife ↔ rifle | Right mouse |
+| Attack with current weapon (fist combo / rifle, hold to fire) | Left mouse |
+| Switch weapon: fists ↔ rifle | Right mouse |
 | Jump | Space |
-| Dash (brief invulnerability) | Shift |
+| Sprint (hold while moving) | Shift |
 | Block (hold) | E |
-| Reload (rifle) | R |
+| Reload (only if unlimited ammo is turned off) | R |
 | Plug in / eject power cable | F (near a pylon) |
 | Berserk (when the rage meter is full) | Q |
 | Restart after win / loss | Enter |
@@ -39,10 +39,10 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
 - **Core**: while the barrier is down, hits on the red core deal **3x** damage.
 - **Boss attacks** (it attacks faster below 50% health):
   - *Slam*: a red ring appears on the ground, then a shockwave. If it hits you,
-    it also **cuts your power cable**. Dodge out of the ring or through it.
+    it also **cuts your power cable**. Sprint out of the ring or perfect-block it.
   - *Beam*: a red aim line follows you, then locks and fires. Buildings block
-    it, so use them as cover, or dodge sideways after it locks.
-  - *Volley*: slow homing orbs. Block them or dodge through them.
+    it, so use them as cover, or sprint sideways after it locks.
+  - *Volley*: slow homing orbs. Block them or outrun them.
 - **Power cable**: you start plugged into a pylon (the lamp turns green). While
   plugged in, the battery recharges. If you eject the cable, walk more than 45 m
   from the pylon, or the slam cuts it, a **5-minute internal battery countdown**
@@ -52,9 +52,24 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
   (it can't act but can't be hurt), then goes berserk for 10 s: +50% damage,
   +50% movement and attack speed, a red glow, and the battery stops draining.
   Q does nothing (the panel shakes) while the meter is not full.
-- **Weapons**: right mouse switches between the progressive knife (left-click
-  combo: slash, slash, heavy finisher) and the rifle (hold left mouse to fire).
-- **Rifle**: 8 rounds per magazine, 32 in reserve, no resupply yet.
+- **Weapons**: right mouse switches between fists (left-click
+  combo: punch, punch, heavy finisher) and the rifle (hold left mouse to fire).
+- **Block and AT Field**: hold **E** to raise an orange AT Field in front of
+  the Eva; blocked hits from the front do 20% damage. Press E just before a
+  hit lands (within 0.2 s) for a **perfect block**: no damage, +15 rage, and
+  Sachiel staggers for 1.2 s if it was a punch or stomp (beams and orbs are
+  just cancelled). Pressing E again within 0.4 s does not reopen the window.
+- **Hit feel**: punches freeze the action for a split second (longer on
+  the finisher) and shake the camera; Sachiel leans back from each hit. A
+  finisher during Sachiel's wind-up interrupts the attack while its barrier
+  is down.
+- **Attack tells**: Sachiel glows orange-red before every attack. Punch:
+  hands glow for 0.35 s first (0.9 s warning). Stomp: the red ring flashes
+  faster and an orange disc grows to its edge exactly when it hits (1.1 s).
+  Beam: a thin red aim line and a growing orb at its mouth; the line turns
+  white and flickers when the aim locks (last 0.42 s of 1.4 s). Enraged,
+  all warnings are 1.35x shorter.
+- **Rifle**: unlimited ammo for now (Player > Rifle > Infinite Ammo; turn it off for 8-round magazines, 32 in reserve, R to reload).
 - **Destructible city**: every building can be knocked down by your melee and
   rifle and by the boss's slam, beam and orbs. Buildings darken and shake as they
   take damage, then collapse into rubble you can walk through. Taller buildings
@@ -117,7 +132,7 @@ Steps (same for the boss):
 6. Resize **CollisionShape3D** to fit, and move **MeleeHitbox**, **Muzzle** and
    **CableAttach** to sensible spots (fist reach, rifle tip, back).
 7. If the model has animations, select the Player node and edit
-   **Animation Names** in the Inspector so each game name (idle, run, dodge,
+   **Animation Names** in the Inspector so each game name (idle, walk, run, jump, scream,
    block, attack_light, attack_heavy, fire, hit, death) maps to the clip name
    in your file. For the boss: idle, walk, slam, beam, volley, stunned, death.
    Missing clips are simply skipped.
@@ -131,8 +146,8 @@ For the boss, also move **CoreHurtbox** onto the model's weak spot and resize
 godot --headless --path . --script res://tools/smoke_test.gd
 ```
 
-It loads the level and checks the barrier, core multiplier, melee, rifle ammo,
-block, dodge, battery drain, berserk and boss attacks, then prints PASS/FAIL.
+It loads the level and checks the barrier, core multiplier, melee, rifle,
+block and perfect block, sprint, battery drain, berserk and boss attacks, then prints PASS/FAIL.
 
 ## Known limits and risks
 

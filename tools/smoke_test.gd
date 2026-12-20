@@ -24,8 +24,14 @@ func _frames(n: int) -> void:
 func _run() -> void:
 	change_scene_to_file("res://scenes/main.tscn")
 	await _frames(5)
+	# Loading can take longer on a busy machine: wait up to ~5 s.
+	for i in 300:
+		if current_scene != null:
+			break
+		await physics_frame
 	var main := current_scene
 	var player: Player = main.get_node("Player")
+	var spawn_pos := player.global_position
 	var boss: Boss = main.get_node("Boss")
 	var sun: DirectionalLight3D = main.get_node("Sun")
 	print("sun shines along ", -sun.global_transform.basis.z)
@@ -58,10 +64,10 @@ func _run() -> void:
 	_check(boss.health < hp, "heavy melee hits the boss (%.0f -> %.0f)" % [hp, boss.health])
 	_check(player.sync_value > 0.0, "dealing damage fills sync (%.1f)" % player.sync_value)
 
-	# Rifle uses ammo.
+	# Rifle has unlimited ammo (for now).
 	var mag := player.ammo_in_mag
 	player._try_fire()
-	_check(player.ammo_in_mag == mag - 1, "rifle uses ammo")
+	_check(player.infinite_ammo and player.ammo_in_mag == mag and player._fire_timer > 0.0, "rifle fires with unlimited ammo")
 
 	# Blocking reduces damage from the front.
 	player.state = Player.State.FREE
@@ -73,9 +79,22 @@ func _run() -> void:
 	player.is_blocking = false
 	player.health = before
 
-	# Dodge gives i-frames.
-	player._start_dodge()
-	_check(player.take_damage(50.0, front) == 0.0, "dodge avoids damage")
+	# Sprint: holding Shift while moving is faster and uses the sprint clip.
+	player.state = Player.State.FREE
+	player.global_position = spawn_pos  # open ground, away from Sachiel
+	await _frames(5)
+	Input.action_press("move_forward")
+	await _frames(20)
+	var walk_speed := Vector2(player.velocity.x, player.velocity.z).length()
+	var walk_clip := player._anim.current_animation
+	Input.action_press("sprint")
+	await _frames(20)
+	var sprint_speed := Vector2(player.velocity.x, player.velocity.z).length()
+	var sprint_clip := player._anim.current_animation
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	_check(sprint_speed > walk_speed * 1.4, "sprint is faster than walking (%.1f -> %.1f)" % [walk_speed, sprint_speed])
+	_check(walk_clip.ends_with("walk") and sprint_clip.ends_with("sprint"), "walk / sprint clips (%s, %s)" % [walk_clip, sprint_clip])
 	await _frames(30)
 
 	# Power: unplug, battery drains.
@@ -84,15 +103,15 @@ func _run() -> void:
 	await _frames(60)
 	_check(player.battery < batt, "battery drains when unplugged (%.2f -> %.2f)" % [batt, player.battery])
 
-	# Weapon modes: knife hides the rifle and vice versa.
+	# Weapon modes: fists hide the rifle.
 	player.state = Player.State.FREE
-	player._set_weapon_mode(Player.WeaponMode.KNIFE)
-	_check(player._knife.visible and not player.rifle.visible, "knife mode shows knife, hides rifle")
+	player._set_weapon_mode(Player.WeaponMode.FIST)
+	_check(not player.rifle.visible and player._weapon_mode_name() == "FIST", "fist mode hides the rifle")
 	player._start_combo_attack()
-	_check(player.state == Player.State.ATTACK and player._attack_name == "light", "knife combo starts with a light slash")
+	_check(player.state == Player.State.ATTACK and player._attack_name == "light", "fist combo starts with a light punch")
 	await _frames(60)
 	player._set_weapon_mode(Player.WeaponMode.RIFLE)
-	_check(player.rifle.visible and not player._knife.visible, "rifle mode shows rifle, hides knife")
+	_check(player.rifle.visible, "rifle mode shows the rifle")
 
 	# Jump.
 	await _frames(10)
@@ -117,6 +136,40 @@ func _run() -> void:
 	batt = player.battery
 	await _frames(30)
 	_check(is_equal_approx(player.battery, batt), "battery frozen during berserk")
+
+	# Hit-stop freezes time briefly, then restores it.
+	CombatFx.hit_stop(self, 0.1)
+	_check(Engine.time_scale < 1.0, "hit-stop slows time")
+	await create_timer(0.25, true, false, true).timeout
+	_check(is_equal_approx(Engine.time_scale, 1.0), "hit-stop ends")
+
+	# Perfect block: E pressed just before Sachiel's punch lands.
+	boss.state = Boss.State.CHASE
+	var to_eva := -boss.global_transform.basis.z
+	to_eva.y = 0.0
+	player.global_position = boss.global_position + to_eva.normalized() * 5.0
+	await _frames(3)
+	var hp_before := player.health
+	var d := boss.global_position - player.global_position
+	player.rotation.y = atan2(-d.x, -d.z)
+	player.state = Player.State.FREE
+	player.is_blocking = true
+	player._parry_cooldown_timer = 0.0
+	player.open_parry_window()
+	boss._attack = "punch"
+	boss.state = Boss.State.TELEGRAPH
+	boss._execute_attack()
+	_check(player.perfect_blocks == 1 and player.health == hp_before, "perfect block negates the punch")
+	_check(boss.state == Boss.State.STUNNED, "perfect block staggers Sachiel")
+	player.open_parry_window()
+	_check(player._parry_timer == 0.0, "E spam does not reopen the parry window")
+	# A plain block (window closed) still only reduces damage.
+	player.is_blocking = true
+	var t2 := player.take_damage(20.0, boss.global_position, boss)
+	_check(is_equal_approx(t2, 20.0 * player.block_damage_mult), "normal block after the window")
+	player.is_blocking = false
+	player.health = player.max_health
+	await create_timer(0.3, true, false, true).timeout
 
 	# Boss attacks: let it fight for a while.
 	player.berserk_time = 0.01
