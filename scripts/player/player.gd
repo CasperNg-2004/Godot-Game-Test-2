@@ -46,6 +46,14 @@ const ATTACKS := {
 @export var sprint_mult := 1.6
 ## Upward speed when jumping. With gravity 40 this is about 4 m high, 0.9 s.
 @export var jump_velocity := 18.0
+## Jump while sprinting = long jump. Forward speed (m/s) kept in the air.
+## With leap_jump_velocity 22 and gravity 40 the air time is about 1.1 s,
+## so the leap covers about 26 x 1.1 = 28 m.
+@export var leap_speed := 26.0
+## Upward speed of the long jump (a bit higher than a normal jump).
+@export var leap_jump_velocity := 22.0
+## How fast you can bend the long jump with WASD in the air (0 = no steering).
+@export var leap_air_control := 1.5
 
 @export_group("Block")
 ## Damage multiplier when a hit lands on your raised guard (0.2 = 80% blocked).
@@ -164,6 +172,9 @@ var plugged_pylon: PowerPylon = null
 var weapon_mode := WeaponMode.RIFLE
 var is_jumping := false
 var is_sprinting := false
+## True during a sprint (long) jump.
+var is_leaping := false
+var _leap_velocity := Vector3.ZERO
 
 var _air_time := 0.0
 var _combo_step := 0
@@ -334,11 +345,17 @@ func _update_movement(delta: float) -> void:
 				horizontal = -global_transform.basis.z * float(a["lunge"])
 		_:
 			var speed := move_speed * _speed_mult()
-			if is_blocking:
+			if is_leaping:
+				# Keep the launch speed; WASD only bends the path a little.
+				if dir.length() > 0.1:
+					var steer := dir * _leap_velocity.length()
+					_leap_velocity = _leap_velocity.lerp(steer, clampf(leap_air_control * delta, 0.0, 1.0))
+				speed = 0.0
+			elif is_blocking:
 				speed *= block_move_mult
 			elif is_sprinting:
 				speed *= sprint_mult
-			horizontal = dir * speed
+			horizontal = _leap_velocity if is_leaping else dir * speed
 			var target_yaw := rotation.y
 			if is_blocking or _fire_timer > 0.0:
 				target_yaw = _yaw
@@ -357,6 +374,8 @@ func _update_movement(delta: float) -> void:
 		_air_time += delta
 		if _air_time > 0.15 and is_on_floor():
 			is_jumping = false
+			is_leaping = false
+			_leap_velocity = Vector3.ZERO
 
 
 func apply_knockback(impulse: Vector3) -> void:
@@ -444,11 +463,19 @@ func _start_combo_attack() -> void:
 
 
 func _start_jump() -> void:
-	velocity.y = jump_velocity
+	var up := jump_velocity
+	# Sprinting and moving: long jump in the move direction.
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	is_leaping = is_sprinting and input.length() > 0.1
+	if is_leaping:
+		var dir := (Basis(Vector3.UP, _yaw) * Vector3(input.x, 0.0, input.y)).normalized()
+		_leap_velocity = dir * leap_speed * _speed_mult()
+		up = leap_jump_velocity
+	velocity.y = up
 	is_jumping = true
 	_air_time = 0.0
 	# Fit the jump clip to the time in the air.
-	var air := 2.0 * jump_velocity / maxf(gravity, 0.1)
+	var air := 2.0 * up / maxf(gravity, 0.1)
 	AnimHelper.play(_anim, animation_names, "jump", 0.08, air)
 
 

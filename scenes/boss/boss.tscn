@@ -17,24 +17,11 @@ height = 9.31
 [sub_resource type="SphereShape3D" id="Shape_core"]
 radius = 0.882
 
-[sub_resource type="StandardMaterial3D" id="Mat_core"]
-albedo_color = Color(0.9, 0.05, 0.1, 1)
-metallic = 0.4
-roughness = 0.1
-emission_enabled = true
-emission = Color(1, 0.05, 0.1, 1)
-emission_energy_multiplier = 2.5
-
 [sub_resource type="StandardMaterial3D" id="Mat_barrier"]
 transparency = 1
 shading_mode = 0
 albedo_color = Color(1, 0.55, 0.15, 0.22)
 cull_mode = 2
-
-[sub_resource type="SphereMesh" id="Mesh_core"]
-material = SubResource("Mat_core")
-radius = 0.784
-height = 1.568
 
 [sub_resource type="SphereMesh" id="Mesh_barrier"]
 material = SubResource("Mat_barrier")
@@ -60,10 +47,6 @@ libraries = {
 &"": ExtResource("10_sachanims")
 }
 autoplay = &"idle"
-
-[node name="Core" type="MeshInstance3D" parent="Model"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.92, -1.274)
-mesh = SubResource("Mesh_core")
 
 [node name="Barrier" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.9, 0)

@@ -11,12 +11,24 @@ extends CanvasLayer
 const ORANGE := Color(1.0, 0.55, 0.1)
 const RED := Color(0.9, 0.15, 0.15)
 const GREEN := Color(0.3, 1.0, 0.45)
+const MW := preload("res://scripts/ui/monitor_widgets.gd")
+## Shown in the boss panel header.
+const BOSS_NAME := "SACHIEL"
 
 var _power_title: Label
 var _power_timer: Label
-var _boss_health: ProgressBar
-var _boss_barrier: ProgressBar
+var _power_panel: MW.MonitorPanel
+var _battery_bar: MW.SegmentBar
+var _lamp_internal: MW.Lamp
+var _lamp_external: MW.Lamp
+var _boss_health: MW.SegmentBar
+var _boss_barrier: MW.SegmentBar
+var _boss_health_pct: Label
+var _boss_barrier_pct: Label
 var _barrier_label: Label
+var _pattern_lamp: MW.Lamp
+var _low_power := false
+var _blink_time := 0.0
 var _player_health: ProgressBar
 var _sync_bar: ProgressBar
 var _sync_label: Label
@@ -41,18 +53,38 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# --- power (top-left)
-	var power := _box(root, Control.PRESET_TOP_LEFT, Vector2(24, 20))
-	_power_title = _label(power, "EXTERNAL POWER", 20, GREEN)
-	_power_timer = _label(power, "", 48, ORANGE)
+	var mono := MW.mono_font()
 
-	# --- boss (top-centre)
-	var boss := _box(root, Control.PRESET_CENTER_TOP, Vector2(-300, 20), 600)
-	_label(boss, "TARGET", 18, Color.WHITE)
-	_barrier_label = _label(boss, "BARRIER", 14, ORANGE)
-	_boss_barrier = _bar(boss, ORANGE, 12)
-	_label(boss, "INTEGRITY", 14, RED)
-	_boss_health = _bar(boss, RED, 18)
+	# --- power (top-left): EVA "active time remaining" monitor
+	var power := MW.MonitorPanel.new()
+	_place(power, Control.PRESET_TOP_LEFT, Rect2(24, 20, 400, 172))
+	root.add_child(power)
+	_power_panel = power
+	var head := _mlabel(power, "ACTIVE TIME REMAINING", 14, MW.AMBER, mono, Vector2(18, 8))
+	head.size.x = 220
+	_lamp_internal = _lamp(power, "INTERNAL", mono, Rect2(232, 10, 76, 20))
+	_lamp_external = _lamp(power, "EXTERNAL", mono, Rect2(312, 10, 76, 20))
+	_power_timer = _mlabel(power, "05:00:00", 64, MW.AMBER, mono, Vector2(14, 30))
+	_battery_bar = MW.SegmentBar.new()
+	_battery_bar.segments = 25
+	_battery_bar.warn_below = 0.2
+	_place(_battery_bar, Control.PRESET_TOP_LEFT, Rect2(18, 116, 364, 14))
+	power.add_child(_battery_bar)
+	_power_title = _mlabel(power, "UMBILICAL CABLE CONNECTED", 14, GREEN, mono, Vector2(18, 138))
+
+	# --- boss (top-centre): target analysis monitor
+	var boss := MW.MonitorPanel.new()
+	_place(boss, Control.PRESET_CENTER_TOP, Rect2(-320, 20, 640, 128))
+	root.add_child(boss)
+	_mlabel(boss, "TARGET : " + BOSS_NAME, 18, MW.AMBER, mono, Vector2(18, 8))
+	_pattern_lamp = _lamp(boss, "PATTERN BLUE", mono, Rect2(498, 10, 126, 22))
+	_pattern_lamp.set_on(true, Color(0.2, 0.6, 1.0))
+	_barrier_label = _mlabel(boss, "A.T. FIELD", 13, MW.AMBER, mono, Vector2(18, 40))
+	_boss_barrier = _segbar(boss, Rect2(18, 60, 540, 12), MW.AMBER, 40)
+	_boss_barrier_pct = _mlabel(boss, "100%", 14, MW.AMBER, mono, Vector2(568, 56))
+	_mlabel(boss, "TARGET INTEGRITY", 13, MW.RED, mono, Vector2(18, 78))
+	_boss_health = _segbar(boss, Rect2(18, 98, 540, 18), MW.RED, 40)
+	_boss_health_pct = _mlabel(boss, "100%", 16, MW.RED, mono, Vector2(568, 96))
 
 	# --- player (bottom-left)
 	var mech := _box(root, Control.PRESET_BOTTOM_LEFT, Vector2(24, -170), 360)
@@ -147,6 +179,11 @@ func set_weapon_mode(mode_name: String) -> void:
 
 
 func _process(delta: float) -> void:
+	# Low battery: the power panel frame blinks red.
+	if _low_power:
+		_blink_time += delta / maxf(Engine.time_scale, 0.001)
+		_power_panel.frame_color = MW.RED if fmod(_blink_time, 0.6) < 0.3 else MW.AMBER
+		_power_panel.queue_redraw()
 	# "RAGE FULL" flashes; "BERSERK" pulses.
 	if _rage_ready or _berserk_active:
 		# Real time, so hit-stop freezes don't pause the HUD.
@@ -163,29 +200,45 @@ func set_ammo(in_mag: int, reserve: int, reloading: bool) -> void:
 
 
 func set_power(plugged: bool, battery: float, battery_max: float) -> void:
+	var secs := maxf(battery, 0.0)
+	var frac := secs / maxf(battery_max, 0.001)
+	_power_timer.text = "%02d:%02d:%02d" % [int(secs) / 60, int(secs) % 60, int(fmod(secs, 1.0) * 100.0)]
+	_battery_bar.set_value(frac)
+	_lamp_external.set_on(plugged, GREEN)
+	_lamp_internal.set_on(not plugged, MW.RED if secs < 60.0 else MW.AMBER)
+	var was_low := _low_power
+	_low_power = not plugged and secs < 60.0
+	if was_low and not _low_power:
+		_power_panel.frame_color = MW.AMBER
+		_power_panel.queue_redraw()
 	if plugged:
-		_power_title.text = "EXTERNAL POWER"
+		_power_title.text = "UMBILICAL CABLE CONNECTED" if frac >= 1.0 \
+				else "CHARGING  %d%%" % roundi(frac * 100.0)
 		_power_title.add_theme_color_override("font_color", GREEN)
-		_power_timer.text = "" if battery >= battery_max else "CHARGING %d%%" % roundi(battery / battery_max * 100.0)
-		_power_timer.add_theme_font_size_override("font_size", 20)
+		_power_timer.add_theme_color_override("font_color", Color(MW.AMBER, 0.55))
 	else:
-		_power_title.text = "INTERNAL BATTERY"
-		_power_title.add_theme_color_override("font_color", RED)
-		var secs := maxf(battery, 0.0)
-		_power_timer.text = "%02d:%05.2f" % [int(secs) / 60, fmod(secs, 60.0)]
-		_power_timer.add_theme_font_size_override("font_size", 48)
-		_power_timer.add_theme_color_override("font_color", RED if secs < 15.0 else ORANGE)
+		_power_title.text = "INTERNAL BATTERY - ACTIVITY LIMIT" if secs >= 60.0 \
+				else "WARNING: POWER CRITICAL"
+		_power_title.add_theme_color_override("font_color", MW.RED)
+		_power_timer.add_theme_color_override("font_color", MW.RED if secs < 60.0 else MW.AMBER)
 
 
 func set_boss_health(current: float, maximum: float) -> void:
-	_boss_health.max_value = maximum
-	_boss_health.value = current
+	var frac := clampf(current / maxf(maximum, 0.001), 0.0, 1.0)
+	_boss_health.set_value(frac)
+	_boss_health_pct.text = "%3d%%" % roundi(frac * 100.0)
 
 
 func set_boss_barrier(current: float, maximum: float) -> void:
-	_boss_barrier.max_value = maximum
-	_boss_barrier.value = current
-	_barrier_label.text = "BARRIER" if current > 0.0 else "BARRIER DOWN - CORE EXPOSED"
+	var frac := clampf(current / maxf(maximum, 0.001), 0.0, 1.0)
+	_boss_barrier.set_value(frac)
+	_boss_barrier_pct.text = "%3d%%" % roundi(frac * 100.0)
+	var down := current <= 0.0
+	_barrier_label.text = "A.T. FIELD NEUTRALIZED - CORE EXPOSED" if down else "A.T. FIELD"
+	_barrier_label.add_theme_color_override("font_color", MW.RED if down else MW.AMBER)
+	_boss_health.blink = down
+	if not down:
+		_boss_health.queue_redraw()
 
 
 func show_message(text: String) -> void:
@@ -226,6 +279,39 @@ func _box(parent: Control, preset: Control.LayoutPreset, offset: Vector2, width 
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(box)
 	return box
+
+
+## Label at a fixed position inside a monitor panel.
+func _mlabel(parent: Control, text: String, size: int, color: Color, font: Font, pos: Vector2) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.position = pos
+	l.add_theme_font_override("font", font)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+func _lamp(parent: Control, text: String, font: Font, rect: Rect2) -> MW.Lamp:
+	var lamp := MW.Lamp.new()
+	lamp.text = text
+	lamp.font = font
+	lamp.position = rect.position
+	lamp.size = rect.size
+	parent.add_child(lamp)
+	return lamp
+
+
+func _segbar(parent: Control, rect: Rect2, color: Color, segments: int) -> MW.SegmentBar:
+	var bar := MW.SegmentBar.new()
+	bar.color = color
+	bar.segments = segments
+	bar.position = rect.position
+	bar.size = rect.size
+	parent.add_child(bar)
+	return bar
 
 
 func _label(parent: Control, text: String, size: int, color: Color) -> Label:
