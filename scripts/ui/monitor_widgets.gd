@@ -115,3 +115,122 @@ class Lamp extends Control:
 		var pos := Vector2((size.x - ts.x) * 0.5, (size.y + f.get_ascent(font_size) - f.get_descent(font_size)) * 0.5)
 		draw_string(f, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size,
 				Color.BLACK if on else Color(color, 0.45))
+
+
+## Seven-segment "digital" number readout, like an LCD/LED counter.
+## Supports 0-9, space, '-', ':', '.' and '%'. Unlit segments are drawn
+## faintly so every digit shows its "8" ghost, as on a real display.
+## Text is right-aligned when it is narrower than the control.
+class SevenSegment extends Control:
+	var text := "":
+		set(v):
+			if v != text:
+				text = v
+				queue_redraw()
+	var color := AMBER:
+		set(v):
+			if v != color:
+				color = v
+				queue_redraw()
+	## Brightness of unlit segments (0 hides them).
+	var ghost_alpha := 0.09
+	## Italic lean of the digits, as a fraction of height.
+	var skew := 0.08
+
+	# Bits: a=top, b=top-right, c=bottom-right, d=bottom, e=bottom-left,
+	# f=top-left, g=middle.
+	const MASKS := {
+		"0": 0b0111111, "1": 0b0000110, "2": 0b1011011, "3": 0b1001111,
+		"4": 0b1100110, "5": 0b1101101, "6": 0b1111101, "7": 0b0000111,
+		"8": 0b1111111, "9": 0b1101111, "-": 0b1000000, " ": 0,
+	}
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _digit_w() -> float:
+		return size.y * 0.5
+
+	func _gap() -> float:
+		return size.y * 0.14
+
+	func _char_w(ch: String) -> float:
+		match ch:
+			":", ".":
+				return size.y * 0.16
+			"%":
+				return size.y * 0.55
+		return _digit_w()
+
+	func _draw() -> void:
+		var total := 0.0
+		for i in text.length():
+			total += _char_w(text[i]) + (_gap() if i > 0 else 0.0)
+		var x := maxf(size.x - total - size.y * skew, 0.0)
+		for i in text.length():
+			var ch := text[i]
+			match ch:
+				":":
+					_draw_dot(x, size.y * 0.3)
+					_draw_dot(x, size.y * 0.7)
+				".":
+					_draw_dot(x, size.y * 0.92)
+				"%":
+					_draw_percent(x)
+				_:
+					_draw_digit(x, MASKS.get(ch, 0))
+			x += _char_w(ch) + _gap()
+
+	func _sk(p: Vector2) -> Vector2:
+		return Vector2(p.x + (size.y - p.y) * skew, p.y)
+
+	func _poly(pts: Array, c: Color) -> void:
+		var out := PackedVector2Array()
+		for p in pts:
+			out.append(_sk(p))
+		draw_colored_polygon(out, c)
+
+	func _hseg(xa: float, xb: float, yc: float, t: float, c: Color) -> void:
+		var h := t * 0.5
+		_poly([Vector2(xa, yc), Vector2(xa + h, yc - h), Vector2(xb - h, yc - h),
+				Vector2(xb, yc), Vector2(xb - h, yc + h), Vector2(xa + h, yc + h)], c)
+
+	func _vseg(xc: float, ya: float, yb: float, t: float, c: Color) -> void:
+		var h := t * 0.5
+		_poly([Vector2(xc, ya), Vector2(xc + h, ya + h), Vector2(xc + h, yb - h),
+				Vector2(xc, yb), Vector2(xc - h, yb - h), Vector2(xc - h, ya + h)], c)
+
+	func _draw_digit(x0: float, mask: int) -> void:
+		var w := _digit_w()
+		var h := size.y
+		var t := maxf(h * 0.12, 2.0)
+		var g := t * 0.18  # gap between neighbouring segments
+		var on := color
+		var off := Color(color, ghost_alpha)
+		var xl := x0 + t * 0.5
+		var xr := x0 + w - t * 0.5
+		var ym := h * 0.5
+		_hseg(xl + g, xr - g, t * 0.5, t, on if mask & 1 else off)            # a
+		_vseg(xr, t * 0.5 + g, ym - g, t, on if mask & 2 else off)            # b
+		_vseg(xr, ym + g, h - t * 0.5 - g, t, on if mask & 4 else off)        # c
+		_hseg(xl + g, xr - g, h - t * 0.5, t, on if mask & 8 else off)        # d
+		_vseg(xl, ym + g, h - t * 0.5 - g, t, on if mask & 16 else off)       # e
+		_vseg(xl, t * 0.5 + g, ym - g, t, on if mask & 32 else off)           # f
+		_hseg(xl + g, xr - g, ym, t, on if mask & 64 else off)                # g
+
+	func _draw_dot(x0: float, yc: float) -> void:
+		var s := size.y * 0.13
+		_poly([Vector2(x0, yc - s * 0.5), Vector2(x0 + s, yc - s * 0.5),
+				Vector2(x0 + s, yc + s * 0.5), Vector2(x0, yc + s * 0.5)], color)
+
+	func _draw_percent(x0: float) -> void:
+		var w := _char_w("%")
+		var h := size.y
+		var s := h * 0.2
+		var t := maxf(h * 0.1, 1.5)
+		_poly([Vector2(x0, h * 0.05), Vector2(x0 + s, h * 0.05),
+				Vector2(x0 + s, h * 0.05 + s), Vector2(x0, h * 0.05 + s)], color)
+		_poly([Vector2(x0 + w - s, h * 0.95 - s), Vector2(x0 + w, h * 0.95 - s),
+				Vector2(x0 + w, h * 0.95), Vector2(x0 + w - s, h * 0.95)], color)
+		_poly([Vector2(x0 + w - t, 0), Vector2(x0 + w, 0),
+				Vector2(x0 + t, h), Vector2(x0, h)], color)
