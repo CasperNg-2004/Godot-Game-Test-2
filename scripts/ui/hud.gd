@@ -32,8 +32,12 @@ var _blink_time := 0.0
 var _player_health: ProgressBar
 var _sync_bar: ProgressBar
 var _sync_label: Label
+var _sync_digits: MW.SevenSegment
 var _berserk_label: Label
 var _ammo_label: Label
+var _ammo_digits: MW.SevenSegment
+var _ammo_rifle := true
+var _ammo_mode_counted := true
 var _weapon_label: Label
 var _mech_box: Control
 var _rage_ready := false
@@ -91,14 +95,23 @@ func _ready() -> void:
 	_mech_box = mech
 	_label(mech, "ARMOR", 14, Color.WHITE)
 	_player_health = _bar(mech, GREEN, 18)
-	_sync_label = _label(mech, "RAGE 0%", 14, Color(1.0, 0.45, 0.4))
+	var rage_row := HBoxContainer.new()
+	rage_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rage_row.add_theme_constant_override("separation", 8)
+	mech.add_child(rage_row)
+	_sync_label = _label(rage_row, "RAGE", 14, Color(1.0, 0.45, 0.4))
+	_sync_digits = _row_digits(rage_row, "  0%", Color(1.0, 0.45, 0.4), Vector2(44, 15))
+	_sync_digits.align_right = false
 	_sync_bar = _bar(mech, RED, 12)
 	_berserk_label = _label(mech, "", 20, RED)
 
 	# --- ammo (bottom-right)
 	var ammo := _box(root, Control.PRESET_BOTTOM_RIGHT, Vector2(-240, -110), 220)
 	_weapon_label = _label(ammo, "RIFLE", 14, Color.WHITE)
-	_ammo_label = _label(ammo, "8 / 32", 36, Color.WHITE)
+	_ammo_label = _label(ammo, "", 36, Color.WHITE)
+	_ammo_label.visible = false
+	_ammo_digits = _row_digits(ammo, "8/32", Color.WHITE, Vector2(220, 36))
+	_ammo_digits.align_right = false
 
 	# --- crosshair + messages (centre)
 	var cross := _label(root, "+", 28, Color(1, 1, 1, 0.8))
@@ -145,7 +158,7 @@ func set_player_health(current: float, maximum: float) -> void:
 func set_sync(current: float, maximum: float, berserk_ready: bool) -> void:
 	_sync_bar.max_value = maximum
 	_sync_bar.value = current
-	_sync_label.text = "RAGE %d%%" % roundi(current / maximum * 100.0)
+	_sync_digits.text = "%3d%%" % roundi(current / maxf(maximum, 0.001) * 100.0)
 	_rage_ready = berserk_ready and not _berserk_active
 	if _rage_ready:
 		_berserk_label.text = "RAGE FULL - PRESS Q"
@@ -175,7 +188,13 @@ func deny_berserk() -> void:
 func set_weapon_mode(mode_name: String) -> void:
 	_weapon_label.text = mode_name
 	# Fists have no ammo.
-	_ammo_label.visible = mode_name == "RIFLE"
+	_ammo_rifle = mode_name == "RIFLE"
+	_refresh_ammo_visibility()
+
+
+func _refresh_ammo_visibility() -> void:
+	_ammo_label.visible = _ammo_rifle and not _ammo_mode_counted
+	_ammo_digits.visible = _ammo_rifle and _ammo_mode_counted
 
 
 func _process(delta: float) -> void:
@@ -193,10 +212,16 @@ func _process(delta: float) -> void:
 
 
 func set_ammo(in_mag: int, reserve: int, reloading: bool) -> void:
+	# Digital digits for counts; the plain label for "∞" and "RELOADING".
+	var counted := in_mag >= 0 and not reloading
 	if in_mag < 0:
 		_ammo_label.text = "∞"  # unlimited ammo
+	elif reloading:
+		_ammo_label.text = "RELOADING"
 	else:
-		_ammo_label.text = "RELOADING" if reloading else "%d / %d" % [in_mag, reserve]
+		_ammo_digits.text = "%d/%d" % [in_mag, reserve]
+	_ammo_mode_counted = counted
+	_refresh_ammo_visibility()
 
 
 func set_power(plugged: bool, battery: float, battery_max: float) -> void:
@@ -300,6 +325,16 @@ func _digits(parent: Control, text: String, color: Color, rect: Rect2) -> MW.Sev
 	d.text = text
 	d.color = color
 	_place(d, Control.PRESET_TOP_LEFT, rect)
+	parent.add_child(d)
+	return d
+
+
+## Seven-segment readout placed in a container row (needs a minimum size).
+func _row_digits(parent: Control, text: String, color: Color, min_size: Vector2) -> MW.SevenSegment:
+	var d := MW.SevenSegment.new()
+	d.text = text
+	d.color = color
+	d.custom_minimum_size = min_size
 	parent.add_child(d)
 	return d
 

@@ -118,9 +118,9 @@ class Lamp extends Control:
 
 
 ## Seven-segment "digital" number readout, like an LCD/LED counter.
-## Supports 0-9, space, '-', ':', '.' and '%'. Unlit segments are drawn
+## Supports 0-9, space, '-', ':', '.', '/' and '%'. Unlit segments are drawn
 ## faintly so every digit shows its "8" ghost, as on a real display.
-## Text is right-aligned when it is narrower than the control.
+## Text is right-aligned (or left-aligned) when narrower than the control.
 class SevenSegment extends Control:
 	var text := "":
 		set(v):
@@ -133,6 +133,7 @@ class SevenSegment extends Control:
 				color = v
 				queue_redraw()
 	## Brightness of unlit segments (0 hides them).
+	var align_right := true
 	var ghost_alpha := 0.09
 	## Italic lean of the digits, as a fraction of height.
 	var skew := 0.08
@@ -160,13 +161,15 @@ class SevenSegment extends Control:
 				return size.y * 0.16
 			"%":
 				return size.y * 0.55
+			"/":
+				return size.y * 0.32
 		return _digit_w()
 
 	func _draw() -> void:
 		var total := 0.0
 		for i in text.length():
 			total += _char_w(text[i]) + (_gap() if i > 0 else 0.0)
-		var x := maxf(size.x - total - size.y * skew, 0.0)
+		var x := maxf(size.x - total - size.y * skew, 0.0) if align_right else 0.0
 		for i in text.length():
 			var ch := text[i]
 			match ch:
@@ -177,6 +180,11 @@ class SevenSegment extends Control:
 					_draw_dot(x, size.y * 0.92)
 				"%":
 					_draw_percent(x)
+				"/":
+					var t := maxf(size.y * 0.1, 1.5)
+					var w := _char_w("/")
+					_poly([Vector2(x + w - t, 0), Vector2(x + w, 0),
+							Vector2(x + t, size.y), Vector2(x, size.y)], color)
 				_:
 					_draw_digit(x, MASKS.get(ch, 0))
 			x += _char_w(ch) + _gap()
