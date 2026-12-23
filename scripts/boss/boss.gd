@@ -3,6 +3,7 @@ extends CharacterBody3D
 ## The boss. It is protected by a barrier that soaks all damage until it is
 ## broken. While the barrier is down the boss takes real damage, and hits on
 ## its glowing core deal extra damage. The barrier comes back after a while.
+## The barrier's orange bubble is hidden (see barrier_visible).
 ##
 ## Attack patterns (picked by distance):
 ##  - Slam:   ground ring telegraph, area damage around the boss, severs the
@@ -12,7 +13,7 @@ extends CharacterBody3D
 ##  - Cross:  a red cross warning appears on the ground under the player,
 ##            then after 2 s a tall red cross of light erupts there. It
 ##            cannot be blocked: move out of the cross shape.
-##  - Volley: a burst of slow homing orbs.
+##  - Volley: a burst of slow homing orbs (only if volley_enabled).
 ##  - Punch:  close-range melee (Mutant Punch clip) when the player is within
 ##            punch_range. Hits in front of the boss at the clip's impact.
 ## Below 50% health it becomes enraged and attacks faster.
@@ -37,6 +38,8 @@ const EXPLOSION_SFX_FROM := 0.78
 @export_group("Health")
 @export var max_health := 1200.0
 @export var barrier_max := 200.0
+## Off: the barrier still protects the boss, but its orange bubble is hidden.
+@export var barrier_visible := false
 ## Seconds the barrier stays down after it breaks.
 @export var barrier_down_time := 8.0
 ## Seconds the boss is stunned when its barrier breaks.
@@ -73,9 +76,13 @@ const EXPLOSION_SFX_FROM := 0.78
 ## Height of the cross of light (visual; it hits at any height below this).
 @export var cross_height := 70.0
 @export var cross_building_damage := 250.0
-## Chance of each ranged attack when not punching / stomping. The rest is volley.
+## Chance of each ranged attack when not punching / stomping. The rest is
+## volley. With the volley off, these two share all ranged attacks in the same
+## proportion (0.5 and 0.15 become about 77% cross, 23% beam).
 @export_range(0.0, 1.0) var cross_chance := 0.5
 @export_range(0.0, 1.0) var beam_chance := 0.15
+## Off: the boss never fires its homing orbs.
+@export var volley_enabled := false
 @export var volley_count := 5
 @export var volley_interval := 0.25
 @export var projectile_damage := 10.0
@@ -177,6 +184,7 @@ var _skeleton: Skeleton3D
 func _ready() -> void:
 	health = max_health
 	barrier = barrier_max
+	barrier_mesh.visible = barrier_visible
 	player = get_tree().get_first_node_in_group("player") as Player
 	# The Sachiel model file brings its own AnimationPlayer (one "mixamo_com"
 	# clip). Use the one that has our baked clips, not just the first found.
@@ -289,12 +297,14 @@ func _choose_attack(dist: float) -> void:
 		_attack = "slam"
 	else:
 		var r := randf()
+		if not volley_enabled:
+			r *= cross_chance + beam_chance
 		if r < cross_chance:
 			_attack = "cross"
 		elif r < cross_chance + beam_chance:
 			_attack = "beam"
 		else:
-			_attack = "volley"
+			_attack = "volley" if volley_enabled else "beam"
 
 	state = State.TELEGRAPH
 	match _attack:
@@ -637,7 +647,7 @@ func _play_sfx(stream: AudioStream, pos: Vector3, from := 0.0, length := 0.0) ->
 	p.global_position = pos
 	p.play(from)
 	var life := length if length > 0.0 else maxf(stream.get_length() - from, 0.1)
-	get_tree().create_timer(life).timeout.connect(p.queue_free)
+	get_tree().create_timer(life, false).timeout.connect(p.queue_free)
 
 
 func _spawn_explosion_fx(pos: Vector3) -> void:
@@ -907,7 +917,7 @@ func _update_barrier(delta: float) -> void:
 	_barrier_down_timer -= delta
 	if _barrier_down_timer <= 0.0:
 		barrier = barrier_max
-		barrier_mesh.visible = true
+		barrier_mesh.visible = barrier_visible
 		barrier_changed.emit(barrier, barrier_max)
 		status_message.emit("Barrier restored")
 

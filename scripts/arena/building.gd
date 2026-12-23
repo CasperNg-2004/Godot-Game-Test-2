@@ -179,7 +179,7 @@ func _spawn_rubble() -> void:
 		body.angular_velocity = Vector3(randf_range(-2, 2), randf_range(-2, 2), randf_range(-2, 2))
 		pieces.append(body)
 	_spawn_dust()
-	get_tree().create_timer(RUBBLE_SETTLE_TIME).timeout.connect(func() -> void:
+	get_tree().create_timer(RUBBLE_SETTLE_TIME, false).timeout.connect(func() -> void:
 		for p in pieces:
 			if is_instance_valid(p):
 				p.freeze = true

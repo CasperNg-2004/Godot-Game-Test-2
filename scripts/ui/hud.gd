@@ -123,7 +123,7 @@ func _ready() -> void:
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# --- controls hint (bottom-centre)
-	var hint := _label(root, "WASD move | Mouse look | LMB attack | RMB fist/rifle | Space jump | Shift sprint | E block / AT Field | Q berserk | F cable | Esc free mouse", 13, Color(1, 1, 1, 0.55))
+	var hint := _label(root, "WASD move | Mouse look | LMB attack | RMB fist/rifle | Space jump | Shift sprint | E block / AT Field | Q berserk | F cable | Esc settings", 13, Color(1, 1, 1, 0.55))
 	_place(hint, Control.PRESET_CENTER_BOTTOM, Rect2(-760, -34, 1520, 24))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 

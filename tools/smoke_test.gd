@@ -43,6 +43,7 @@ func _run() -> void:
 	# Barrier soaks damage, core does nothing extra while it is up.
 	var core: Hurtbox = boss.get_node("CoreHurtbox")
 	var body: Hurtbox = boss.get_node("BodyHurtbox")
+	_check(boss.is_barrier_up() and not boss.barrier_mesh.visible, "barrier is up but its bubble is hidden")
 	core.apply_hit(50.0, player)
 	_check(is_equal_approx(boss.barrier, boss.barrier_max - 50.0) and boss.health == boss.max_health, "barrier absorbs hits")
 	body.apply_hit(500.0, player)
@@ -53,6 +54,15 @@ func _run() -> void:
 	hp = boss.health
 	core.apply_hit(10.0, player)
 	_check(is_equal_approx(boss.health, hp - 30.0), "core takes x3 damage")
+
+	# Ranged attacks: only cross and beam, never the homing orbs.
+	var ranged := {}
+	for i in 500:
+		boss._choose_attack(100.0)
+		ranged[boss._attack] = ranged.get(boss._attack, 0) + 1
+	print("ranged attacks: ", ranged)
+	_check(ranged.size() == 2 and ranged.has("cross") and ranged.has("beam"), "no homing orbs, only cross and beam")
+	boss._stagger(2.5, 0.0)  # stand still for the melee check
 
 	# Melee: put the player in front of the boss and swing.
 	player.global_position = boss.global_position + (-boss.global_transform.basis.z) * 6.0
@@ -184,6 +194,7 @@ func _run() -> void:
 			seen[boss._attack] = true
 		player.health = maxf(player.health, 50.0)
 	print("attacks seen: ", seen.keys())
+	_check(boss.is_barrier_up() and not boss.barrier_mesh.visible, "barrier comes back, bubble still hidden")
 	_check(seen.size() >= 2, "boss uses several attack patterns")
 
 	# Destructible buildings.

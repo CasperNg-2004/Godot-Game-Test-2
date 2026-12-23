@@ -7,7 +7,8 @@ extends Node3D
 
 var _game_over := false
 
-## Background music. Its volume is set on the "Music" bus (20%).
+## Background music. It starts at 20% (the "Music" bus in
+## default_bus_layout.tres); the settings menu can change it.
 const BGM_PATH := "res://assets/audio/bgm_battle.ogg"
 
 
@@ -43,6 +44,7 @@ func _start_bgm() -> void:
 	bgm.name = "BGM"
 	bgm.stream = stream
 	bgm.bus = &"Music"
+	bgm.process_mode = Node.PROCESS_MODE_ALWAYS  # keeps playing in the settings menu
 	add_child(bgm)
 	bgm.play()
 

@@ -11,7 +11,8 @@ third-party models supplied by the project owner (see Credits).
 2. Open Godot, click **Import**, pick this folder's `project.godot`.
 3. Press **F5** (Run Project).
 
-The mouse is captured while playing. Press **Esc** to free it, click to capture it again.
+The mouse is captured while playing. Press **Esc** to open the settings, which
+pauses the fight and frees the mouse. Press **Esc** again to go back.
 
 ## Controls
 
@@ -28,12 +29,14 @@ The mouse is captured while playing. Press **Esc** to free it, click to capture 
 | Plug in / eject power cable | F (near a pylon) |
 | Berserk (when the rage meter is full) | Q |
 | Restart after win / loss | Enter |
+| Settings (music / SFX volume), pauses the fight | Esc |
 
 All of these can be rebound in **Project > Project Settings > Input Map**.
 
 ## How the fight works
 
-- **Barrier**: the boss starts behind an orange barrier that absorbs all damage.
+- **Barrier**: the boss starts behind a barrier that absorbs all damage. It has
+  no visible bubble; watch the A.T. FIELD bar at the top of the screen.
   Break it (200 points) and the boss is stunned for 2.5 s. The barrier comes back
   after 8 s.
 - **Core**: while the barrier is down, hits on the red core deal **3x** damage.
@@ -42,7 +45,6 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
     it also **cuts your power cable**. Sprint out of the ring or perfect-block it.
   - *Beam*: a red aim line follows you, then locks and fires. Buildings block
     it, so use them as cover, or sprint sideways after it locks.
-  - *Volley*: slow homing orbs. Block them or outrun them.
 - **Power cable**: you start plugged into a pylon (the lamp turns green). While
   plugged in, the battery recharges. If you eject the cable, walk more than 45 m
   from the pylon, or the slam cuts it, a **5-minute internal battery countdown**
@@ -57,12 +59,15 @@ All of these can be rebound in **Project > Project Settings > Input Map**.
 - **Block and AT Field**: hold **E** to raise an orange AT Field in front of
   the Eva; blocked hits from the front do 20% damage. Press E just before a
   hit lands (within 0.2 s) for a **perfect block**: no damage, +15 rage, and
-  Sachiel staggers for 1.2 s if it was a punch or stomp (beams and orbs are
+  Sachiel staggers for 1.2 s if it was a punch or stomp (beams are
   just cancelled). Pressing E again within 0.4 s does not reopen the window.
 - **Hit feel**: punches freeze the action for a split second (longer on
   the finisher) and shake the camera; Sachiel leans back from each hit. A
   finisher during Sachiel's wind-up interrupts the attack while its barrier
   is down.
+- **Switched off**: the barrier's orange bubble and the homing orbs. To bring one
+  back, select the Boss node and tick **Health > Barrier Visible** or
+  **Attacks > Volley Enabled** in the Inspector.
 - **Attack tells**: Sachiel glows orange-red before every attack. Punch:
   hands glow for 0.35 s first (0.9 s warning). Stomp: the red ring flashes
   faster and an orange disc grows to its edge exactly when it hits (1.1 s).
@@ -99,12 +104,15 @@ scripts/
   arena/building.gd       destructible building (health, cracking, rubble)
   arena/power_pylon.gd
   ui/hud.gd               HUD (built in code)
+  ui/settings_menu.gd     Esc menu: music and SFX volume
   common/hurtbox.gd       damage zones (body, core)
+  common/audio_settings.gd  bus volumes, saved to user://settings.cfg
   common/anim_helper.gd   plays animations on imported models if present
 assets/models/            put your FBX files here
 tools/
   setup_input_map.gd      regenerates the input map in project.godot
   smoke_test.gd           headless test of the core rules
+  settings_test.gd        headless test of the settings menu
 ```
 
 ## Swapping in your FBX models
